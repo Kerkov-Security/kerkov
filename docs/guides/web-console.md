@@ -781,7 +781,9 @@ it runs.
 Open **Community fixes** from the profile picker. Search by platform,
 benchmark, or publisher, and filter by benchmark family or local availability.
 Choose **STIG-aligned** for AlmaLinux and Rocky Linux. **DISA STIG** lists
-the separate DISA profiles.
+the separate DISA profiles. For a **mapped (partial)** profile on Debian
+or Ubuntu, start with a scan. Kerkov offers individual tasks from the
+target OS after assessment and excludes the full playbook from this library.
 **Import** caches the pinned source and immediately shows its entry
 point, hashes, and source preview. Imported items can be reopened with
 **Review playbook**.
@@ -856,6 +858,17 @@ as root or with noninteractive sudo. If checks fail, choose how to proceed.
 - **Choose individual fixes** opens the list so you can choose a different
   set and review it before applying.
 
+If a new OpenSCAP scan finds only failures outside the automatic fix list,
+**Review checks** becomes the primary action. You can still choose individual
+fixes. Older saved scans may need a preview to determine availability.
+
+For example, installing auditd can activate six audit checks. When all the
+selected fixes pass and the only new failures were previously inapplicable,
+you may see **Fix 6 newly applicable checks**. The number counts only eligible
+fixes. Choose it to start a separate preview, Apply and verification using
+the rescan. The first pass never starts a second pass on its own. If a
+previously passing check fails, review the results before trying more fixes.
+
 For **RHEL 9 STIG**, use the [whole-role workflow](#preview-and-apply-community-roles).
 
 The first preview lists eligible failed checks. **Previous assessments** shows
@@ -922,9 +935,16 @@ The recommendation depends on the host release, installed tools and benchmark.
 |---|---|---|---|
 | CIS Linux | CIS Level 1 Server | CIS Level 1 Server | CIS Level 1 Server |
 | DISA STIG | RHEL 9 STIG with the Ansible-Lockdown role | DISA STIG | DISA STIG |
-| PCI DSS v4.0.1 | PCI DSS v4.0.1 | PCI DSS v4.0.1 | No matching profile |
+| PCI DSS v4.0.1 | PCI DSS v4.0.1 | PCI DSS v4.0.1 | PCI DSS mapped (partial) |
 
-Debian 12 and 13 also support CIS Level 1 Server. AlmaLinux and Rocky Linux
+Debian 12 and 13 support CIS Level 1 Server and partial mappings for STIG and
+PCI DSS. A **mapped (partial)** profile covers only checks that the selected
+benchmark and the distribution share. The recommendation shows the reference
+profile and rule count. Use **Automatic fixes** or **Choose individual fixes**
+as usual. See [mapped profile coverage](../reference/tools/compliance.md#mapped-profile-coverage)
+before using these results as evidence.
+
+AlmaLinux and Rocky Linux
 9 and 10 support **CIS Level 1 Server**, **STIG-aligned** and **PCI DSS v4.0.1**
 with automatic fixes. STIG-aligned profiles use RHEL content adapted by the
 distribution. **General Linux hardening** remains a separate DevSec role.

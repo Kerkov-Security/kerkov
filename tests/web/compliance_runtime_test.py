@@ -666,6 +666,55 @@ async def test_scap_saved_preview_binds_selected_tasks_and_verifies_after_apply(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["match", "missing", "different", "no after"])
+async def test_automatic_followup_requires_the_exact_verified_rescan(
+    tmp_path, monkeypatch, case
+):
+    session = _create_mock_session(tmp_path)
+    with _create_mock_scap_plan(
+        tmp_path, session, monkeypatch, "stig-rhel10-ssg-0.1.82", automatic=True
+    ) as plan:
+        request, assessment, rule, _ = plan
+        scan = build_run(session, request, "scan")
+        await scan.prepare()
+        source = scan.record
+        source["request"].update(
+            action="apply",
+            scap_fixes_of="a" * 32,
+            preview_id="b" * 32,
+            scap_rule_ids=["prior"],
+        )
+        source.update(
+            status="attention",
+            before=assessment,
+            after=None if case == "no after" else assessment,
+        )
+        if case != "missing":
+            source["scap_followup"] = ["other"] if case == "different" else [rule]
+        scan.store.save(source)
+        preview = build_run(
+            session,
+            {
+                **request,
+                "action": "preview",
+                "scap_selection": "automatic",
+                "scap_fixes_of": source["id"],
+            },
+            "preview",
+        )
+        if case != "match":
+            with pytest.raises(ValueError, match="verified rescan"):
+                await preview.prepare()
+            return
+        await preview.prepare()
+        assert preview.record["before"]["report_sha256"] == assessment["report_sha256"]
+        assert preview.record["request"]["scap_rule_ids"] == [rule]
+        assert preview.record["request"]["preview_id"] is None
+        assert preview.record["plan"]["scap_fixes"]["automatic"]
+        session.approval_strategy.approve.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_automatic_preview_without_eligible_rules_is_review_only(
     tmp_path, monkeypatch
 ):

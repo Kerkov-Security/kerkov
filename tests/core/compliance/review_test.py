@@ -440,7 +440,7 @@ def test_scap_verification_explains_equal_failure_counts_beyond_row_200(tmp_path
     )
     assert record["before"]["controls"] == record["after"]["controls"]
     evidence = ReviewEvidence()
-    assert scap_verification_summary(tmp_path, record, evidence) == [
+    assert scap_verification_summary(tmp_path, record, evidence).lines == [
         "Selected checks · 1 passed, 0 still failed, 0 unconfirmed.",
         "package_systemd-journal-remote_installed · fail → pass",
         "New failures · 1 (0 previously passed, 1 newly applicable)",
@@ -449,6 +449,36 @@ def test_scap_verification_explains_equal_failure_counts_beyond_row_200(tmp_path
     Path(record["after"]["report_artifact"]).write_bytes(b"edited")
     with pytest.raises(ValueError, match="SHA-256"):
         scap_verification_summary(tmp_path, record, evidence)
+
+
+@pytest.mark.parametrize(
+    "before,after,offer",
+    [
+        ("fail", "pass", True),
+        ("fail", "fail", False),
+        ("pass", "fail", False),
+        ("fail", "error", False),
+        ("error", "fail", False),
+        ("fail", "notapplicable", True),
+    ],
+)
+def test_followup_only_includes_new_eligible_failures_after_verification(
+    tmp_path, before, after, offer
+):
+    record = _create_mock_verification(
+        tmp_path,
+        ["install"],
+        {
+            "install": "fail",
+            "other": before,
+            "watch": "notapplicable",
+            "policy": "notapplicable",
+        },
+        {"install": "pass", "other": after, "watch": "fail", "policy": "fail"},
+    )
+    record["plan"]["scap_fixes"]["automatic_candidates"] = ["install", "other", "watch"]
+    result = scap_verification_summary(tmp_path, record, ReviewEvidence())
+    assert result.followup == (["watch"] if offer else [])
 
 
 def test_scap_verification_separates_regressions_from_newly_applicable_checks(tmp_path):
@@ -463,7 +493,7 @@ def test_scap_verification_separates_regressions_from_newly_applicable_checks(tm
         },
         {"selected": "pass", "old": "fail", "added": "fail", "unknown": "fail"},
     )
-    summary = scap_verification_summary(tmp_path, record, ReviewEvidence())
+    summary = scap_verification_summary(tmp_path, record, ReviewEvidence()).lines
     assert (
         "New failures · 3 (1 previously passed, 1 newly applicable, 1 other)" in summary
     )
@@ -483,7 +513,7 @@ def test_scap_verification_limits_examples_and_only_credits_actual_passes(tmp_pa
             "outside": "fail",
         },
     )
-    summary = scap_verification_summary(tmp_path, record, ReviewEvidence())
+    summary = scap_verification_summary(tmp_path, record, ReviewEvidence()).lines
     assert summary[0] == "Selected checks · 0 passed, 1 still failed, 4 unconfirmed."
     assert "absent · fail → unassessed" in summary
     assert summary[-2:] == ["Plus 2 more in the full results.", "New failures · 0"]

@@ -187,7 +187,8 @@ def inspect_datastream(path: Path) -> tuple[str, list[dict[str, str]]]:
     return hashlib.sha256(raw).hexdigest(), _selectable_profiles(raw)
 
 
-def _selectable_profiles(raw: bytes) -> list[dict[str, str]]:
+def datastream_benchmark(raw: bytes) -> Any:
+    """Return the one embedded benchmark referenced by the default checklist."""
     root = _datastream_root(raw)
     ref = root.find(
         f"{DATASTREAM_NS}data-stream/{DATASTREAM_NS}checklists/"
@@ -212,9 +213,13 @@ def _selectable_profiles(raw: bytes) -> list[dict[str, str]]:
         raise ValueError(
             "The default OpenSCAP checklist must contain one XCCDF Benchmark"
         )
-    benchmark = benchmarks[0]
+    return benchmarks[0]
+
+
+def _selectable_profiles(raw: bytes) -> list[dict[str, str]]:
+    benchmark = datastream_benchmark(raw)
     prefix = benchmark.tag.removesuffix("Benchmark")
-    profiles = {}
+    profiles: dict[str, str] = {}
     for item in benchmark.iterchildren(prefix + "Profile"):
         profile_id = item.get("id", "")
         if (

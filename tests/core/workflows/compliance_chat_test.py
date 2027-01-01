@@ -81,6 +81,26 @@ def test_only_finished_saved_assessments_offer_a_draft(fields: dict[str, Any]) -
     assert assessment_question(_create_mock_record(**fields)) is None
 
 
+def test_draft_separates_excluded_checks_without_copying_raw_labels():
+    record = _create_mock_record(
+        status="attention",
+        before={
+            "control_count": 782,
+            "counts": dict(
+                passed=10, failed=18, error=0, skipped=749, waived=0, no_tests=5
+            ),
+            "xccdf_counts": {"notapplicable": 58, "notselected": 691, "private": 7},
+        },
+    )
+    record["request"]["scan"]["openscap"] = {"profile": "example"}
+    draft = assessment_question(record)
+    assert (
+        draft and "58 not applicable" in draft and "691 outside this profile" in draft
+    )
+    assert "5 without tests" in draft
+    assert "749 skipped" not in draft and "private" not in draft
+
+
 def test_draft_uses_only_fresh_counts_and_selected_fields() -> None:
     counts = dict(passed=1, failed=2, error=0, skipped=3, waived=4, no_tests=0)
     record = _create_mock_record(

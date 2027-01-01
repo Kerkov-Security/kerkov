@@ -40,7 +40,7 @@ def test_ubuntu_selective_fixes_require_the_matching_release_and_scanner(goal, p
     )
     assert "ubuntu2404" not in recommend_profile(output + "22.04", goal)["id"]
     with pytest.raises(ValueError, match="No PCI DSS"):
-        recommend_profile(output + "24.04", "pci")
+        recommend_profile(output + "24.10", "pci")
 
 
 @pytest.mark.parametrize(
@@ -76,7 +76,7 @@ def test_additional_catalog_profiles_require_exact_platform_and_tools(
 
 def test_auto_requires_a_match_and_never_uses_other_framework_as_fallback():
     with pytest.raises(NoMatchingProfile, match="No PCI DSS"):
-        recommend_profile("KERKOV_OS_RELEASE=Linux\nID=ubuntu\nVERSION_ID=24.04", "pci")
+        recommend_profile("KERKOV_OS_RELEASE=Linux\nID=ubuntu\nVERSION_ID=22.04", "pci")
     with pytest.raises(ValueError, match="confirm a Linux host"):
         recommend_profile(
             "KERKOV_OS_RELEASE=Darwin\nID=ubuntu\nVERSION_ID=24.04", "stig"

@@ -802,10 +802,12 @@ class HostCompliance {
 
   automaticEvidence(record) {
     const evidence = record?.after || record?.before;
-    return record?.request.action === "assess" && record.status === "attention" &&
+    const followup = record?.request.action === "apply" && record.after &&
+      Array.isArray(record.scap_followup) && record.scap_followup.length > 0;
+    return (record?.request.action === "assess" || followup) && record.status === "attention" &&
       this.canPreviewFixes(record) && this.isScapFixSource(record) &&
       evidence?.engine === "openscap" && evidence.evidence_status === "scanned" &&
-      evidence.xccdf_counts?.fail > 0 && evidence.report_sha256;
+      evidence.has_automatic_candidates !== false && evidence.xccdf_counts?.fail > 0 && evidence.report_sha256;
   }
 
   customRemediationConfigured() {
@@ -834,6 +836,8 @@ class HostCompliance {
     const canPreview = this.canPreviewFixes(record);
     const automatic = this.el("compliance-result-automatic");
     automatic.hidden = !this.automaticEvidence(record);
+    automatic.textContent = !automatic.hidden && record.request.action === "apply"
+      ? this.followupLabel(record) : "Automatic fixes";
     automatic.disabled = !this.inventory.canWrite() || !!this.readiness.blockers.length;
     this.el("compliance-automatic-notice").hidden = automatic.hidden;
     resultPreview.textContent = !automatic.hidden ? "Choose individual fixes" : canPreview ? "Preview fixes" :
@@ -1349,6 +1353,11 @@ class HostCompliance {
     this.syncDockerChecks();
   }
 
+  followupLabel(record) {
+    const count = record.scap_followup.length;
+    return `Fix ${count} newly applicable ${count === 1 ? "check" : "checks"}`;
+  }
+
   restartAssessment(record, status, card = null) {
     if (!this.canRepeatAssessment(record) || !this.inventory.canWrite() || this.readiness.blockers.length) return;
     if (this.assessmentCard || this.pendingAssessment || this.workflowId) {
@@ -1402,19 +1411,23 @@ class HostCompliance {
       this.offerDockerCheck(record, card.status, restart);
     }
     const role = card.action === "assess" && this.fixes.assessmentRole(record);
+    const manualScap = card.action === "assess" && this.canPreviewFixes(record) && this.isScapFixSource(record) &&
+      (record.after || record.before)?.has_automatic_candidates === false;
     let automatic;
     if (role) {
       automatic = this.fixes.offerRole(card, record, role);
       card.controls.append(this.cardButton(card, "Review source & failed checks", () => this.reviewFixes(record)));
-    } else if (card.action === "assess" && this.automaticEvidence(record)) {
+    } else if (this.automaticEvidence(record)) {
       const notice = this.node("p", "compliance-caption", this.el("compliance-automatic-notice").textContent);
       notice.id = "compliance-auto-" + record.id;
       card.summary.append(notice);
       const choose = this.cardButton(card, "Choose individual fixes", () => this.previewSavedRun(record, card.status), true);
       automatic = this.fixes.automaticButton(card, notice, () => this.previewScapFixes(record, null, card.status, true));
+      if (card.action === "apply") automatic.textContent = this.followupLabel(record);
       card.controls.append(choose, automatic);
     } else if (card.action === "assess" && this.canPreviewFixes(record)) {
-      const preview = this.cardButton(card, "Preview fixes", () => this.previewSavedRun(record, card.status), true);
+      if (manualScap) card.summary.append(this.node("p", "compliance-caption", "No remaining failures match the automatic fix list."));
+      const preview = this.cardButton(card, manualScap ? "Choose individual fixes" : "Preview fixes", () => this.previewSavedRun(record, card.status), true);
       if (!this.isScapFixSource(record)) {
         const warning = this.node("p", "compliance-caption", this.el("compliance-result-preview-warning").textContent);
         warning.id = `compliance-chat-preview-warning-${record.id}`;
@@ -1484,14 +1497,17 @@ class HostCompliance {
       this.inventory.showView("compliance");
       if (showLog) this.openEvidence(record, "remediation");
     };
-    if (card.action === "assess" && this.automaticEvidence(record)) {
+    if (card.action === "assess" && (manualScap || this.automaticEvidence(record))) {
       card.controls.prepend(this.cardButton(card, "Review checks", () => openResult()));
-    } else if (!hasLog || record.remediation.success !== false) card.controls.append(this.cardButton(card, link, () => openResult()));
+    } else if (!hasLog || record.remediation.success !== false || (card.action === "apply" && record.after)) {
+      card.controls.append(this.cardButton(card, link, () => openResult()));
+    }
     const log = hasLog && this.cardButton(card, "View Ansible log", () => openResult(true));
     if (log) card.controls.append(log);
     if (!card.status.querySelector("[data-docker-check]")) {
       // Prefer reviewing warnings before applying a role. Docker recovery manages its own check/restart pair.
-      this.setCardPrimary(card, ...previewSelection, card.apply && log, automatic, ...card.controls.children);
+      const reviewLog = card.apply || (card.action === "apply" && record.remediation?.success === false);
+      this.setCardPrimary(card, ...previewSelection, reviewLog && log, automatic, ...card.controls.children);
     }
     card.moveToLatest();
   }
@@ -1510,16 +1526,30 @@ class HostCompliance {
     return !card?.article.isConnected || (!card.warningsReviewed && !!card.apply?.isConnected);
   }
 
+  otherCounts(report) {
+    const counts = report.counts;
+    const { notapplicable = 0, notselected = 0 } = report.xccdf_counts || {};
+    const split = [notapplicable, notselected].every(value => Number.isInteger(value) && value >= 0) &&
+      notapplicable + notselected === counts.skipped;
+    const excluded = split
+      ? [[notapplicable, "not applicable"], [notselected, "outside this profile"]]
+      : [[counts.skipped, "skipped"]];
+    return [...excluded, [counts.waived, "waived"], [counts.no_tests, "without tests"]]
+      .filter(([value]) => Number.isInteger(value) && value > 0)
+      .map(([value, label]) => `${value} ${label}`);
+  }
+
   renderAssessmentCounts(card, record) {
-    const counts = record[this.assessmentPhase(record)]?.counts;
+    const report = record[this.assessmentPhase(record)];
+    const counts = report?.counts;
     if (!counts || !["passed", "attention"].includes(record.status)) return;
     const row = this.node("div", "compliance-chat-counts", "");
-    for (const [key, label] of [["failed", "failed"], ["error", "errored"], ["passed", "passed"],
-      ["skipped", "skipped"], ["waived", "waived"], ["no_tests", "without tests"]]) {
+    for (const [key, label] of [["failed", "failed"], ["error", "errored"], ["passed", "passed"]]) {
       if (!Number.isInteger(counts[key]) || counts[key] <= 0) continue;
       const style = ["failed", "error"].includes(key) ? "needs-attention" : "";
       row.append(this.node("span", style, `${counts[key]} ${label}`));
     }
+    for (const label of this.otherCounts(report)) row.append(this.node("span", "", label));
     if (row.childElementCount) card.summary.append(row);
   }
 
@@ -1604,8 +1634,7 @@ class HostCompliance {
         if (Number.isInteger(before) && Number.isInteger(counts.failed)) {
           card.summary.append(this.node("p", "", `Failed checks · ${before} before, ${counts.failed} after.`));
         }
-        const other = [["skipped", "skipped"], ["waived", "waived"], ["no_tests", "without tests"]]
-          .filter(([key]) => counts[key]).map(([key, label]) => `${counts[key]} ${label}`);
+        const other = this.otherCounts(record.after);
         if (other.length) card.summary.append(this.node("p", "", `Other results · ${other.join(" · ")}`));
       }
     } else if (!preview && record.remediation_attempted === false && record.status === "failed") {

@@ -186,6 +186,9 @@ def _catalog() -> dict[str, CommunityFix]:
             )
         )
     for preset in scap_presets():
+        # Mapped profiles may use individual target tasks, never the parent playbook as a whole.
+        if preset.mapping:
+            continue
         release = preset.source()
         fixes.append(
             CommunityFix(

@@ -1017,6 +1017,18 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             os_major=self.scap_preset.major,
             automatic=self.request.scap_selection == "automatic",
         )
+        if (
+            self.request.scap_selection == "automatic"
+            and source["request"]["action"] == "apply"
+            and (
+                not source.get("after")
+                or not fixes["selected"]
+                or fixes["selected"] != source.get("scap_followup")
+            )
+        ):
+            raise ValueError(
+                "The new automatic fixes do not match the verified rescan. Reassess the host."
+            )
         if fixes["selected"]:
             host = ssh_inventory_host(
                 scan.host,
@@ -1519,7 +1531,9 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                     ]
             else:
                 if not stopping():
-                    record["scap_verification"] = summary
+                    record["scap_verification"] = summary.lines
+                    if summary.followup and not self.failed and not self.blocked:
+                        record["scap_followup"] = summary.followup
         if stopping():
             status, detail = (
                 "interrupted",

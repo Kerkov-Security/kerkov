@@ -12,6 +12,7 @@ import os
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 
+from kerkov.core.compliance.outcomes import display_counts
 from kerkov.core.secret_arguments import secret_arguments
 from kerkov.core.session.approval_rules import (
     escape_display_controls,
@@ -191,7 +192,7 @@ def result_note(tool_name: str, metadata: Dict[str, Any]) -> Optional[str]:
     if tool_name in SCANNER_TOOLS:
         return _scan_note(metadata)
     if tool_name.startswith(COMPLIANCE_PREFIX):
-        tallies = _counts_line(metadata.get("counts"), COMPLIANCE_ORDER)
+        tallies = _counts_line(display_counts(metadata), COMPLIANCE_ORDER)
         found = [str(part) for part in (tallies, metadata.get("status")) if part]
         return " · ".join(found) or None
     return None

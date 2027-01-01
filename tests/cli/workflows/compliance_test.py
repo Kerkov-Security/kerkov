@@ -529,6 +529,60 @@ def test_fix_picker_uses_the_selected_host_and_scan_without_an_id(tmp_path):
     assert request.action == "preview" and request.scap_selection == "automatic"
 
 
+@pytest.mark.parametrize("offer", [True, False])
+def test_fix_picker_prefers_verified_rescan_over_superseded_scan(tmp_path, offer):
+    assessment = _save_scap_assessment(tmp_path)
+    prior = {
+        **assessment,
+        "id": "c" * 32,
+        "after": assessment["before"],
+        "request": {
+            **assessment["request"],
+            "action": "apply",
+            "scap_fixes_of": assessment["id"],
+            "scap_rule_ids": ["install"],
+            "preview_id": "b" * 32,
+        },
+    }
+    if offer:
+        prior["scap_followup"] = ["watch", "audit"]
+    WorkflowStore(tmp_path).save(prior)
+    cli = _create_mock_cli(choices=[prior["id"]])
+    with patch.object(
+        compliance, "start_run", new=AsyncMock(return_value={"status": "blocked"})
+    ) as start:
+        if not offer:
+            with pytest.raises(ValueError, match="No matching assessment"):
+                _handle(cli, "fix", tmp_path)
+            start.assert_not_awaited()
+            cli.input_manager.choose.assert_not_awaited()
+            return
+        _handle(cli, "fix", tmp_path)
+    options = dict(cli.input_manager.choose.await_args.args[1])
+    assert list(options) == [prior["id"]]
+    assert "Rescan (2 new automatic fixes)" in options[prior["id"]]
+    assert "Apply (1 selected)" in compliance._run_option(prior)
+    request = start.await_args.args[2]
+    assert request.action == "preview" and request.scap_selection == "automatic"
+    assert request.scap_fixes_of == prior["id"]
+    assert not request.scap_rule_ids and not request.preview_id
+
+
+def test_manual_only_scan_keeps_review_and_hides_automatic_fixes(tmp_path):
+    record = _save_scap_assessment(tmp_path)
+    record["before"]["has_automatic_candidates"] = False
+    WorkflowStore(tmp_path).save(record)
+    cli = _create_mock_cli(choices=[record["id"]])
+    with pytest.raises(ValueError, match="No matching assessment"):
+        _handle(cli, "fix", tmp_path)
+    cli.input_manager.choose.assert_not_awaited()
+    _assess(cli, "/assess review", tmp_path).assert_not_awaited()
+    text = cli.console.export_text()
+    assert "No remaining failures match" in text
+    assert "/workflow compliance preview" in text
+    assert "/assess fix" not in text
+
+
 def test_fix_picker_requires_a_choice_even_for_one_scan(tmp_path):
     cli = _create_mock_cli(choices=[None])
     _save_scap_assessment(tmp_path)

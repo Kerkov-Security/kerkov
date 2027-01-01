@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from collections import defaultdict
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
-from kerkov.core.compliance.review import ReviewEvidence
 from kerkov.core.compliance.scap_modules import SCAP_MODULES
+
+if TYPE_CHECKING:
+    from kerkov.core.compliance.review import ReviewEvidence
 
 _RULE_PREFIX = "xccdf_org.ssgproject.content_rule_"
 _NESTED_TASKS = ("block", "rescue", "always")
@@ -65,40 +67,69 @@ _AUDIT_SERVICE_TASK = {
     "name": "Ensure initscripts-service is installed for the auditd restart",
     "ansible.builtin.package": {"name": "initscripts-service", "state": "present"},
 }
+_APT_AUDIT_PACKAGES = {
+    "package_audit_installed",
+    "package_audit-audispd-plugins_installed",
+    "package_audispd-plugins_installed",
+}
 
 
-def _audit_loader_tasks() -> list[dict[str, Any]]:
-    # EL 10 ships the rules loader separately. Its default file is 0640, which
-    # breaks the STIG permission check. Only tighten a newly installed file.
-    return [
-        {
-            "name": "Check for an existing audit.rules file",
-            "ansible.builtin.stat": {
-                "path": _DEFAULT_RULES_FILE,
-                "get_checksum": False,
-                "get_mime": False,
-            },
-            "register": "kerkov_prior_rules",
+def _audit_file_check(name: str, register: str) -> dict[str, Any]:
+    return {
+        "name": name,
+        "ansible.builtin.stat": {
+            "path": _DEFAULT_RULES_FILE,
+            "get_checksum": False,
+            "get_mime": False,
         },
-        {
+        "register": register,
+    }
+
+
+def _audit_package_tasks(
+    install_loader: bool,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    # Both EL 10's separate loader and Debian's auditd can create a 0640
+    # default file. Only tighten a file created during this package install.
+    check = _audit_file_check(
+        "Check for an existing audit.rules file", "kerkov_prior_rules"
+    )
+    restrict = {
+        "name": "Remove group and other access from the new audit.rules file",
+        "ansible.builtin.file": {
+            "path": _DEFAULT_RULES_FILE,
+            "state": "file",
+            "follow": False,
+            "mode": "go-rwx",
+        },
+        "when": [
+            (
+                "kerkov_rules_install is changed"
+                if install_loader
+                else "kerkov_new_rules.stat.isreg | default(false)"
+            ),
+            "not kerkov_prior_rules.stat.exists",
+        ],
+    }
+    if install_loader:
+        install = {
             "name": "Ensure audit-rules is installed to load the selected audit watches",
             "ansible.builtin.package": {"name": "audit-rules", "state": "present"},
             "register": "kerkov_rules_install",
-        },
-        {
-            "name": "Remove group and other access from the new audit.rules file",
-            "ansible.builtin.file": {
-                "path": _DEFAULT_RULES_FILE,
-                "state": "file",
-                "follow": False,
-                "mode": "go-rwx",
-            },
-            "when": [
-                "kerkov_rules_install is changed",
-                "not kerkov_prior_rules.stat.exists",
-            ],
-        },
-    ]
+        }
+        return [check, install, restrict], []
+    after = _audit_file_check(
+        "Check whether auditd created audit.rules", "kerkov_new_rules"
+    )
+    return [check], [after, restrict]
+
+
+def is_automatic_candidate(rule_id: str) -> bool:
+    """A matching ID still needs the pinned playbook and task checks at preview."""
+    return (
+        rule_id.startswith(_RULE_PREFIX)
+        and rule_id.removeprefix(_RULE_PREFIX) in _AUTOMATIC_RULES
+    )
 
 
 def _controls(
@@ -312,6 +343,10 @@ def plan_scap_fixes(
     }
     if not failed:
         raise ValueError("The saved OpenSCAP assessment has no failed checks")
+    candidates = {
+        rule_id for rule_id in tagged.values() if is_automatic_candidate(rule_id)
+    }
+    inspect_rules = candidates | failed.keys()
     try:
         source = yaml.safe_load(pinned_playbook)
     except yaml.YAMLError as exc:
@@ -344,21 +379,28 @@ def plan_scap_fixes(
                 )
             shared_facts.append((index, task))
             continue
-        for rule_id in rule_ids & failed.keys():
+        for rule_id in rule_ids & inspect_rules:
             groups[rule_id].append((index, task))
             if len(rule_ids) != 1:
                 reasons[rule_id] = "This task is shared with another rule."
             elif reason := _review_reason(task, rule_modules[rule_id]):
                 reasons[rule_id] = reason
 
+    # Verification can make previously inapplicable checks fail. Only offer
+    # another pass if the same pinned play has eligible tasks for those checks.
+    eligible = {
+        rule_id
+        for rule_id in candidates
+        if groups[rule_id]
+        and rule_id not in reasons
+        and not _access_risk(rule_id.removeprefix(_RULE_PREFIX), ssh_user, uses_sudo)
+        and all(_AUTOMATIC_TAGS.issubset(task["tags"]) for _, task in groups[rule_id])
+    }
     available = []
     manual = []
-    loader = (
-        _audit_loader_tasks()
-        if os_id in {"almalinux", "rocky"} and os_major == 10
-        else []
-    )
-    audit_watches: set[str] = set()
+    install_loader = os_id in {"almalinux", "rocky"} and os_major == 10
+    before_audit, after_audit = _audit_package_tasks(install_loader)
+    audit_packages: set[str] = set()
     restart_audit: set[str] = set()
     for rule_id, title in sorted(failed.items()):
         reason = _access_risk(
@@ -385,18 +427,18 @@ def plan_scap_fixes(
             ):
                 restart_audit.add(rule_id)
                 task_names.insert(0, _AUDIT_SERVICE_TASK["name"])
-            if loader and rule_id.removeprefix(_RULE_PREFIX).startswith(_AUDIT_WATCHES):
-                audit_watches.add(rule_id)
-                task_names[:0] = [task["name"] for task in loader]
+            suffix = rule_id.removeprefix(_RULE_PREFIX)
+            if (install_loader and suffix.startswith(_AUDIT_WATCHES)) or (
+                os_id in {"debian", "ubuntu"} and suffix in _APT_AUDIT_PACKAGES
+            ):
+                audit_packages.add(rule_id)
+                task_names[:0] = [task["name"] for task in before_audit]
+                task_names.extend(task["name"] for task in after_audit)
             available.append(
                 {
                     "id": rule_id,
                     "title": title,
-                    "automatic": rule_id.removeprefix(_RULE_PREFIX) in _AUTOMATIC_RULES
-                    and all(
-                        _AUTOMATIC_TAGS.issubset(task["tags"])
-                        for _, task in groups[rule_id]
-                    ),
+                    "automatic": rule_id in eligible,
                     "tasks": task_names,
                 }
             )
@@ -408,7 +450,7 @@ def plan_scap_fixes(
         len(selection) != len(selected) or not selection <= allowed
     ):
         raise ValueError("Choose distinct OpenSCAP checks with available fixes")
-    tasks = loader if selection & audit_watches else []
+    tasks = before_audit if selection & audit_packages else []
     if selection & restart_audit:
         tasks.append(_AUDIT_SERVICE_TASK)
     if selection:
@@ -416,6 +458,8 @@ def plan_scap_fixes(
             [*shared_facts, *(item for rule in selection for item in groups[rule])]
         )
         tasks.extend(task for _, task in ordered)
+        if selection & audit_packages:
+            tasks.extend(after_audit)
         destination.write_text(
             yaml.safe_dump(
                 [
@@ -441,6 +485,7 @@ def plan_scap_fixes(
         "modules": modules,
         "available": available,
         "automatic": automatic,
+        "automatic_candidates": sorted(eligible),
         "manual": manual,
         "selected": sorted(selection),
         "task_count": len(tasks),

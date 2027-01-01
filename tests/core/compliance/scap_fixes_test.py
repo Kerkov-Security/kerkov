@@ -290,6 +290,23 @@ def test_audit_rules_loader_only_for_selected_watches(tmp_path, os_id, major, lo
     assert individual["available"][-1]["tasks"] == [rules[2]]
 
 
+def test_future_watch_is_excluded_from_current_plan(tmp_path):
+    rules = [
+        "package_audit_installed",
+        "audit_rules_login_events_lastlog",
+        "sshd_disable_root_login",
+    ]
+    params, _ = _audit_tasks(tmp_path, "debian", 12, rules)
+    for c in params["evidence"].load.return_value[0]["controls"][1:]:
+        c["xccdf_result"] = "notapplicable"
+    plan = plan_scap_fixes(**params, selected=None, automatic=True)
+    prefix = "xccdf_org.ssgproject.content_rule_"
+    assert set(plan["automatic_candidates"]) == {prefix + r for r in rules[:2]}
+    assert plan["selected"] == [prefix + rules[0]]
+    assert [r["id"] for r in plan["available"]] == plan["selected"]
+    assert rules[1] not in params["destination"].read_text()
+
+
 @pytest.mark.parametrize("os_id", ["almalinux", "rocky"])
 def test_service_prerequisite_only_for_selected_restarts(tmp_path, os_id):
     rules = [
@@ -314,6 +331,47 @@ def test_service_prerequisite_only_for_selected_restarts(tmp_path, os_id):
         [install["name"], rules[1]],
         [rules[-1]],
     ]
+
+
+@pytest.mark.parametrize("os_id", ["ubuntu", "debian"])
+def test_audit_install_restricts_only_a_new_regular_file(tmp_path, os_id):
+    rules = [
+        "package_audit_installed",
+        "package_audispd-plugins_installed",
+        "journald_storage",
+    ]
+    params, tasks = _audit_tasks(tmp_path, os_id, 12, rules)
+    dest = params["destination"]
+    prefix = "xccdf_org.ssgproject.content_rule_"
+    plan_scap_fixes(**params, selected=[prefix + rules[-1]])
+    assert yaml.safe_load(dest.read_bytes())[0]["tasks"] == tasks[-1:]
+    plan = plan_scap_fixes(**params, selected=None, automatic=True)
+    prior, *ordered, after, restrict = yaml.safe_load(dest.read_bytes())[0]["tasks"]
+    assert ordered == tasks
+    for task in [prior, after]:
+        assert task["ansible.builtin.stat"]["path"] == "/etc/audit/rules.d/audit.rules"
+    assert restrict["ansible.builtin.file"] == {
+        "path": "/etc/audit/rules.d/audit.rules",
+        "state": "file",
+        "follow": False,
+        "mode": "go-rwx",
+    }
+    assert restrict["when"] == [
+        f"{after['register']}.stat.isreg | default(false)",
+        f"not {prior['register']}.stat.exists",
+    ]
+    assert plan["task_count"] == 6
+    by_id = {rule["id"]: rule["tasks"] for rule in plan["available"]}
+    for rule in rules[:2]:
+        assert by_id[prefix + rule] == [
+            prior["name"],
+            rule,
+            after["name"],
+            restrict["name"],
+        ]
+        plan_scap_fixes(**params, selected=[prefix + rule])
+        selected = yaml.safe_load(dest.read_bytes())[0]["tasks"]
+        assert [t["name"] for t in selected] == by_id[prefix + rule]
 
 
 @pytest.mark.parametrize("module", ["ansible.builtin.apt", "ansible.builtin.package"])

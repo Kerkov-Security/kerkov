@@ -100,6 +100,15 @@ Use `/assess review` for the results or `/assess fix` for automatic fixes.
 Choose by host, port, benchmark and scan time. To narrow the choices,
 enter `/assess fix 192.0.2.1:2222` or type part of an address or benchmark
 in the picker. You still choose the assessment, even if only one matches.
+New OpenSCAP scans with no failed checks on the automatic fix list stay in
+`/assess review` and are omitted from `/assess fix`. Preview still checks the
+matching playbook before any changes.
+
+After OpenSCAP verifies a change, `/assess fix` removes that source scan
+from the picker. If verification finds eligible newly applicable failures,
+choose **Rescan** in the same picker to run a separate pass. Each new pass
+uses the verified report and requires the usual tool approvals. Use
+`/assess review` to see either result.
 
 Use `/assess restart` to repeat a scan. In any interactive interface you
 can also type **run compliance** or **restart compliance** on its own
@@ -870,13 +879,15 @@ The profile card supplies both the datastream and the exact XCCDF profile.
 Expand **Profile source and dependencies** to see the release, profile ID
 and datastream digest.
 
-| ComplianceAsCode benchmark | Target releases | XCCDF profile suffix |
+| Benchmark | Target releases | XCCDF profile suffix |
 |---|---|---|
 | CIS Level 1 Server | RHEL, AlmaLinux and Rocky Linux 9 and 10 | `cis_server_l1` |
 | CIS Level 1 Server | Ubuntu 24.04 LTS and Debian 12, 13 | `cis_level1_server` |
 | DISA STIG | RHEL 10, Ubuntu 24.04 LTS | `stig` |
 | STIG-aligned | AlmaLinux and Rocky Linux 9 and 10 | `stig` |
 | [PCI DSS v4.0.1](https://complianceascode.github.io/content-pages/guides/ssg-rhel9-guide-pci-dss.html) | RHEL 8, 9 and 10, AlmaLinux and Rocky Linux 9 and 10 | `pci-dss` |
+| [STIG mapped (partial)](#mapped-profile-coverage) | Debian 12, 13 | `stig_mapped` |
+| [PCI DSS mapped (partial)](#mapped-profile-coverage) | Debian 12, 13 and Ubuntu 24.04 LTS | `pci_dss_mapped` |
 
 These profiles support [automatic and individual fixes](../../guides/web-console.md#select-openscap-fixes)
 from a saved scan with root or noninteractive sudo access. The assessment and
@@ -901,9 +912,13 @@ review verification and rescan once the update finishes.
 
 Debian and Ubuntu AIDE fixes install `aide` and `aide-common` without optional APT
 recommendations. This keeps the database tools available and avoids installing
-a mail server as a side effect. The preview lists the packages. Installing
-audit tools can make additional audit checks applicable. Review the verification
-results for newly applicable rules and for changes to previously passing checks.
+a mail server as a side effect. The preview lists the packages. If installing
+audit tools creates a new `/etc/audit/rules.d/audit.rules`, Apply restricts
+group and other access to that file. Installation can make more audit checks
+applicable. Review these separately from previously passing checks that failed
+verification. If all the selected checks passed and the only new failures
+were previously inapplicable, Kerkov can offer another pass for eligible
+checks. A changed selection or a report with check errors stops this shortcut.
 
 The controller downloads the pinned [SCAP Security Guide
 release](https://github.com/ComplianceAsCode/content/releases/tag/v0.1.82)
@@ -926,6 +941,33 @@ These checks produce host configuration evidence for the selected baseline.
 PCI DSS validation uses the applicable reporting method from the organization's
 acquirer or payment brand.
 [PCI SSC validation guidance](https://www.pcisecuritystandards.org/faqs/1473/).
+
+### Mapped profile coverage
+
+The pinned [SCAP Security Guide release](https://github.com/ComplianceAsCode/content/releases/tag/v0.1.82)
+has no native STIG or PCI DSS profile for Debian 12 or 13, or PCI DSS profile
+for Ubuntu 24.04. Kerkov labels these local profiles **mapped (partial)**.
+They cover a subset of host settings and cannot establish compliance with
+the full benchmark.
+
+| Target | Reference profile | Selected rules |
+|---|---|---:|
+| Debian 12 | Ubuntu 22.04 STIG | 84 |
+| Debian 13 | Ubuntu 24.04 STIG | 86 |
+| Debian 12 or 13 | RHEL 10 PCI DSS v4.0.1 | 160 per release |
+| Ubuntu 24.04 LTS | RHEL 10 PCI DSS v4.0.1 | 156 |
+
+Kerkov starts with the target release's CIS Level 2 Server rules. It keeps
+matches with the same rule ID, the same exported check values and a shared
+OS Security Requirements Guide identifier or PCI DSS requirement number.
+Rules with unmet dependencies drop out. Some selected rules may be
+inapplicable on the assessed host.
+
+Only the target release's checks and matching Ansible tasks run. A mapped
+profile never imports the entire Level 2 playbook into the remediation
+library. Kerkov verifies the source files, generated datastream, playbook
+and selected rule IDs against pinned digests. If the scanner returns a
+different rule set, the assessment stops before remediation.
 
 ### Provision a missing scanner
 

@@ -69,6 +69,28 @@ def _render(renderable) -> str:
     return console.export_text()
 
 
+def test_openscap_summary_excludes_unselected_rules_from_the_pass_rate():
+    record = _create_mock_projection()
+    record["after"].update(
+        control_count=777,
+        counts={"passed": 10, "failed": 18, "skipped": 749},
+        xccdf_counts={"notapplicable": 58, "notselected": 691},
+    )
+    text = _render(run_view(record))
+    assert (
+        "10 passed · 18 failed · 58 not applicable · 691 outside this profile" in text
+    )
+    assert "749 skipped" not in text
+    assert control_summary(record) == "10 passed · 18 failed"
+
+
+def test_run_view_labels_untested_controls_without_rewriting_the_report():
+    record = _create_mock_projection()
+    record["after"]["counts"]["no_tests"] = 3
+    assert "3 without tests" in _render(run_view(record))
+    assert record["after"]["counts"]["no_tests"] == 3
+
+
 def test_run_view_shows_outcome_stages_controls_and_evidence():
     text = _render(run_view(_create_mock_projection()))
     assert "Baseline verified · 192.0.2.1 · Linux SSH baseline" in text

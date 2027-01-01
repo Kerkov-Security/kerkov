@@ -21,6 +21,8 @@ from kerkov.core.compliance.openscap import (
     import_report,
 )
 from kerkov.core.compliance.reports import new_directory
+from kerkov.core.compliance.scap_catalog import scap_presets
+from kerkov.core.compliance.scap_fixes import is_automatic_candidate
 
 if TYPE_CHECKING:
     from kerkov.tools.base_tool import ToolResult
@@ -144,6 +146,24 @@ def _collect(
         evidence_status="scanned",
     )
     summary, _ = assessment_controls(report)
+    for preset in scap_presets():
+        if preset.profile_id != settings.profile_id or preset.sha256 != settings.sha256:
+            continue
+        if preset.mapping:
+            preset.mapping.verify_rule_ids(
+                {
+                    c["control_id"]
+                    for c in summary["controls"]
+                    if c["xccdf_result"] != "notselected"
+                }
+            )
+        # The display list is truncated later. Check the full result so a
+        # manual-only rescan does not offer an empty automatic action.
+        summary["has_automatic_candidates"] = any(
+            c["xccdf_result"] == "fail" and is_automatic_candidate(c["control_id"])
+            for c in summary["controls"]
+        )
+        break
     return {
         **{
             k: v
