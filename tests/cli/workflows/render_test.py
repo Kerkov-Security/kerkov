@@ -84,6 +84,26 @@ def test_openscap_summary_excludes_unselected_rules_from_the_pass_rate():
     assert control_summary(record) == "10 passed · 18 failed"
 
 
+def test_terminal_views_show_the_verified_release_and_partial_coverage_offline():
+    record = _create_mock_projection(
+        plan={
+            "scap_source": {
+                "publisher": "Kerkov via ComplianceAsCode",
+                "release": "0.1.84",
+                "coverage": "Partial coverage with 159 checks.",
+            },
+            "scap_offline": True,
+        }
+    )
+    for compact in (False, True):
+        text = _render(run_view(record, compact=compact))
+        assert "ComplianceAsCode · SCAP Security Guide 0.1.84" in text
+        assert "verified cache, update unavailable" in text
+        assert "Partial coverage with 159 checks." in text
+    record["plan"]["scap_offline"] = False
+    assert "update unavailable" not in _render(run_view(record))
+
+
 def test_run_view_labels_untested_controls_without_rewriting_the_report():
     record = _create_mock_projection()
     record["after"]["counts"]["no_tests"] = 3

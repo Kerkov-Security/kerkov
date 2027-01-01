@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from kerkov.core.compliance.openscap import ScapProfileUnavailable
 from kerkov.core.compliance.scap_modules import SCAP_MODULES
 
 if TYPE_CHECKING:
@@ -57,15 +58,42 @@ _AUTOMATIC_RULES = {
     "package_sequoia-sq_installed",
 }
 _AUTOMATIC_TAGS = {"low_disruption", "low_complexity", "no_reboot_needed"}
+# A new release may change the implementation while retaining the same rule and tags.
+_AUTOMATIC_MODULES = {
+    "ansible.builtin.apt",
+    "ansible.builtin.copy",
+    "ansible.builtin.debug",
+    "ansible.builtin.file",
+    "ansible.builtin.find",
+    "ansible.builtin.lineinfile",
+    "ansible.builtin.package",
+    "ansible.builtin.replace",
+    "ansible.builtin.set_fact",
+    "ansible.builtin.stat",
+    "community.general.ini_file",
+}
+_AUTOMATIC_COMMANDS = {
+    "/usr/sbin/service auditd restart",
+    'find -P /etc/audit/rules.d/ -maxdepth 1 -perm /u+xs,g+xwrs,o+xwrt  -type f -regextype posix-extended -regex "^.*rules$"',
+    *(
+        f"find -P /etc/cron.{period}/ -maxdepth 0 -perm /u+s,g+xwrs,o+xwrt  -type d"
+        for period in ("d", "hourly", "daily", "weekly", "monthly")
+    ),
+}
 _AUDIT_WATCHES = (
     "audit_rules_login_events_",
     "audit_rules_session_events_",
     "audit_rules_usergroup_modification_",
 )
 _DEFAULT_RULES_FILE = "/etc/audit/rules.d/audit.rules"
+_RPM_FACTS_TASK = {
+    "name": "Check installed audit prerequisites in the local RPM database",
+    "ansible.builtin.package_facts": {"manager": "rpm"},
+}
 _AUDIT_SERVICE_TASK = {
     "name": "Ensure initscripts-service is installed for the auditd restart",
     "ansible.builtin.package": {"name": "initscripts-service", "state": "present"},
+    "when": "'initscripts-service' not in ansible_facts.packages",
 }
 _APT_AUDIT_PACKAGES = {
     "package_audit_installed",
@@ -116,8 +144,9 @@ def _audit_package_tasks(
             "name": "Ensure audit-rules is installed to load the selected audit watches",
             "ansible.builtin.package": {"name": "audit-rules", "state": "present"},
             "register": "kerkov_rules_install",
+            "when": "'audit-rules' not in ansible_facts.packages",
         }
-        return [check, install, restrict], []
+        return [_RPM_FACTS_TASK, check, install, restrict], []
     after = _audit_file_check(
         "Check whether auditd created audit.rules", "kerkov_new_rules"
     )
@@ -313,6 +342,79 @@ def _apt_package_task(task: dict[str, Any]) -> dict[str, Any]:
     return task
 
 
+def _profile_vars(values: Any) -> bool:
+    return isinstance(values, dict) and all(
+        isinstance(key, str) and not key.startswith("ansible_") for key in values
+    )
+
+
+def _valid_task(task: Any, depth: int = 0) -> bool:
+    if (
+        depth > 16
+        or not isinstance(task, dict)
+        or not all(isinstance(key, str) for key in task)
+        or not (depth or isinstance(task.get("name"), str))
+        or not _profile_vars(task.get("vars", {}))
+    ):
+        return False
+    tags = task.get("tags", [])
+    if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
+        return False
+    for group in _NESTED_TASKS:
+        children = task.get(group, [])
+        if not isinstance(children, list) or not all(
+            _valid_task(child, depth + 1) for child in children
+        ):
+            return False
+    return True
+
+
+def _automatic_task(task: dict[str, Any]) -> bool:
+    for key, value in task.items():
+        if key in _NESTED_TASKS:
+            if not all(_automatic_task(child) for child in value):
+                return False
+        elif key == "ansible.builtin.command":
+            if not isinstance(value, str) or value.strip() not in _AUTOMATIC_COMMANDS:
+                return False
+        elif key not in _AUTOMATIC_MODULES and key not in {
+            "name",
+            "tags",
+            "when",
+            "register",
+            "loop",
+            "with_items",
+            "failed_when",
+            "changed_when",
+            "check_mode",
+        }:
+            return False
+    return True
+
+
+def validated_scap_play(pinned_playbook: bytes) -> dict[str, Any]:
+    """Require the known profile play format before publishing or selecting tasks."""
+    try:
+        source = yaml.safe_load(pinned_playbook)
+    except (yaml.YAMLError, RecursionError) as exc:
+        raise ValueError("The pinned OpenSCAP playbook is invalid") from exc
+    if (
+        not isinstance(source, list)
+        or len(source) != 1
+        or not isinstance(source[0], dict)
+        or set(source[0]) != {"name", "hosts", "vars", "tasks"}
+        or source[0]["hosts"] != "all"
+        or not _profile_vars(source[0]["vars"])
+        or not isinstance(source[0]["tasks"], list)
+        or not source[0]["tasks"]
+        or not all(_valid_task(task) for task in source[0]["tasks"])
+    ):
+        raise ScapProfileUnavailable(
+            "The pinned OpenSCAP playbook has an unsupported structure"
+        )
+    return source[0]
+
+
 def plan_scap_fixes(
     *,
     workspace: Path,
@@ -347,21 +449,7 @@ def plan_scap_fixes(
         rule_id for rule_id in tagged.values() if is_automatic_candidate(rule_id)
     }
     inspect_rules = candidates | failed.keys()
-    try:
-        source = yaml.safe_load(pinned_playbook)
-    except yaml.YAMLError as exc:
-        raise ValueError("The pinned OpenSCAP playbook is invalid") from exc
-    if (
-        not isinstance(source, list)
-        or len(source) != 1
-        or not isinstance(source[0], dict)
-        or set(source[0]) != {"name", "hosts", "vars", "tasks"}
-        or source[0]["hosts"] != "all"
-        or not isinstance(source[0]["vars"], dict)
-        or not isinstance(source[0]["tasks"], list)
-    ):
-        raise ValueError("The pinned OpenSCAP playbook has an unsupported structure")
-    play = source[0]
+    play = validated_scap_play(pinned_playbook)
     reasons: dict[str, str] = {}
     rule_modules: dict[str, set[str]] = defaultdict(set)
     groups: dict[str, list[tuple[int, dict[str, Any]]]] = defaultdict(list)
@@ -394,7 +482,10 @@ def plan_scap_fixes(
         if groups[rule_id]
         and rule_id not in reasons
         and not _access_risk(rule_id.removeprefix(_RULE_PREFIX), ssh_user, uses_sudo)
-        and all(_AUTOMATIC_TAGS.issubset(task["tags"]) for _, task in groups[rule_id])
+        and all(
+            _AUTOMATIC_TAGS.issubset(task["tags"]) and _automatic_task(task)
+            for _, task in groups[rule_id]
+        )
     }
     available = []
     manual = []
@@ -426,7 +517,7 @@ def plan_scap_fixes(
                 )
             ):
                 restart_audit.add(rule_id)
-                task_names.insert(0, _AUDIT_SERVICE_TASK["name"])
+                task_names[:0] = [_RPM_FACTS_TASK["name"], _AUDIT_SERVICE_TASK["name"]]
             suffix = rule_id.removeprefix(_RULE_PREFIX)
             if (install_loader and suffix.startswith(_AUDIT_WATCHES)) or (
                 os_id in {"debian", "ubuntu"} and suffix in _APT_AUDIT_PACKAGES
@@ -452,7 +543,7 @@ def plan_scap_fixes(
         raise ValueError("Choose distinct OpenSCAP checks with available fixes")
     tasks = before_audit if selection & audit_packages else []
     if selection & restart_audit:
-        tasks.append(_AUDIT_SERVICE_TASK)
+        tasks.extend([_RPM_FACTS_TASK, _AUDIT_SERVICE_TASK])
     if selection:
         ordered = sorted(
             [*shared_facts, *(item for rule in selection for item in groups[rule])]

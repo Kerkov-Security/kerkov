@@ -268,9 +268,13 @@ def scap_verification_summary(
     def examples(rows: list[dict[str, Any]]) -> list[str]:
         lines = []
         for row in rows[:3]:
-            name = row["control_id"].removeprefix("xccdf_org.ssgproject.content_rule_")
+            name = row.get("title") or row["control_id"].removeprefix(
+                "xccdf_org.ssgproject.content_rule_"
+            )
             before = row["before_xccdf_result"]
             after = row.get("after_xccdf_result", "unassessed")
+            if before == "notapplicable":
+                before = "not applicable"
             lines.append(f"{name[:160]} · {before} → {after}")
         if len(rows) > 3:
             lines.append(f"Plus {len(rows) - 3} more in the full results.")

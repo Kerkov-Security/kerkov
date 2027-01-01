@@ -79,7 +79,8 @@ def store() -> Iterator[CommunityFixStore]:
 )
 def test_catalog_review_uses_matching_profile_playbook(store, fix_id, family, playbook):
     source = next(item for item in community_fix_catalog() if item["id"] == fix_id)
-    assert source["profile_id"] == f"{fix_id}-ssg-0.1.82"
+    assert source["profile_id"] == f"{fix_id}-ssg-latest"
+    assert source["version"] == "latest" and source["revision"] == ""
     assert source["family"] == family
     assert source["publisher"] == "ComplianceAsCode"
     with patch(

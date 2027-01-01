@@ -475,6 +475,17 @@ class ConfigManager(BaseModel):
     session_dir: str = Field("data/sessions", alias="SESSION_DIR")
     auto_save_interval: int = Field(300, alias="AUTO_SAVE_INTERVAL")
 
+    @field_validator("compliance_projects_dir")
+    @classmethod
+    def anchor_compliance_projects(cls, value: str) -> str:
+        """Keep relative profile caches independent of the directory under assessment."""
+        path = _anchor_operator_path(value, Path.home() / ".kerkov")
+        if path is None or not value.strip():
+            raise ValueError(
+                "Use an absolute COMPLIANCE_PROJECTS_DIR or a path relative to ~/.kerkov"
+            )
+        return path
+
     @model_validator(mode="after")
     def validate_tool_output_preview(self) -> "ConfigManager":
         """Require at least one retained output character in the preview."""
@@ -774,6 +785,8 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
             "ZAP_STARTUP_TIMEOUT_SECONDS",
             "ZAP_DOCKER_IMAGE",
             "ZAP_DOCKER_CONTAINER_NAME",
+            "CINC_DOCKER_IMAGE",
+            "COMPLIANCE_PROJECTS_DIR",
             "KB_ENABLED",
             "MCP_ENABLED",
             "MCP_CONFIG_PATH",
@@ -815,6 +828,9 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
         ]
         if os.getenv(key) is not None
     }
+    for name in ("CINC_DOCKER_IMAGE", "COMPLIANCE_PROJECTS_DIR"):
+        if not (environment_config.get(name) or "").strip():
+            environment_config.pop(name, None)
     config_dict = _load_user_settings()
     config_dict.update(environment_config)
     # Only the trusted environment may name skill roots, never saved settings.

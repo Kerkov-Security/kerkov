@@ -246,13 +246,17 @@ def _selectable_profiles(raw: bytes) -> list[dict[str, str]]:
     ]
 
 
+class ScapProfileUnavailable(ValueError):
+    """Verified content no longer supports the selected profile."""
+
+
 def datastream_bytes(path: Path, expected_sha256: str, profile_id: str) -> bytes:
     """Read the exact reviewed SCAP source datastream before staging it."""
     raw = _read_datastream(path)
     if hashlib.sha256(raw).hexdigest() != expected_sha256:
         raise ValueError("OpenSCAP datastream does not match the reviewed SHA-256")
     if not any(item["id"] == profile_id for item in _selectable_profiles(raw)):
-        raise ValueError(
+        raise ScapProfileUnavailable(
             "The selected XCCDF profile is unavailable in the default checklist"
         )
     return raw

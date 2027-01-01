@@ -37,7 +37,7 @@ class ComplianceFixLibrary {
   matches(item, record) {
     if (!record) return false;
     if (record.request.scan.openscap || record.request.scap_preset_id) {
-      return record.request.scap_preset_id === item.profile_id && this.host.isScapFixSource(record);
+      return this.host.scapPreset(record.request.scap_preset_id)?.id === item.profile_id && this.host.isScapFixSource(record);
     }
     return !!item.profile_url && item.profile_url === record.plan?.profile_bundle?.source?.url;
   }
@@ -329,7 +329,7 @@ class ComplianceFixLibrary {
     const importing = type === "compliance.fix.import";
     const reopen = importing && this.dialog.open;
     const id = importing
-      ? this.inventory.startWorkflow("Import pinned community fix", null, { fix_id: fixId }, !!destination)
+      ? this.inventory.startWorkflow("Import community fix", null, { fix_id: fixId }, !!destination)
       : this.inventory.requestId();
     if (!id || (!importing && !this.inventory.send({ type, request_id: id, context_id: context, fix_id: fixId }))) {
       showStatus("Could not reach the console. Reconnect and try again.", true);
@@ -345,7 +345,7 @@ class ComplianceFixLibrary {
     }, importing ? 620000 : 20000);
     this.pending = pending;
     showStatus(destination?.startPreview ? "Preparing the pinned role before preview…"
-      : type === "compliance.fix.import" ? "Preparing the pinned source for review…"
+      : type === "compliance.fix.import" ? "Verifying the source for review…"
       : type === "compliance.fix.review" ? "Verifying and opening the playbook…" : "Checking available imports…");
     this.render();
   }
@@ -496,7 +496,7 @@ class ComplianceFixLibrary {
       if (related?.scope === "Whole role" && !record.request.scan.sudo && record.request.scan.user !== "root") {
         card.summary.append(node("p", "", "To preview this role, assess the host with root access or noninteractive sudo."));
       } else if (related && record.request.scan.openscap && !record.request.scan.sudo && record.request.scan.user !== "root") {
-        card.summary.append(node("p", "", "To preview individual fixes, scan the host with root access or noninteractive sudo."));
+        card.summary.append(node("p", "", "Scan with root or noninteractive sudo to use automatic or individual fixes."));
       }
     }
     if (checks.length) {
@@ -531,7 +531,7 @@ class ComplianceFixLibrary {
       this.request(type, related.id, { status, preview, button, updatePrimary });
     };
     const imported = this.available.has(related.id);
-    const label = related.scope === "Whole role" ? "Import for source review" : "Import pinned playbook";
+    const label = related.scope === "Whole role" ? "Import for source review" : "Import playbook for review";
     const button = this.host.cardButton(card, imported ? "Review playbook" : label, load);
     const updatePrimary = () => {
       if (button.isConnected) this.host.setCardPrimary(card, button);
@@ -540,7 +540,9 @@ class ComplianceFixLibrary {
     card.summary.append(status, preview);
     card.controls.prepend(button);
     updatePrimary();
-    if (!imported) status.textContent = `Source revision ${related.revision}. Import to review the playbook.`;
+    if (!imported) status.textContent = related.revision
+      ? `Source revision ${related.revision}. Import to review the playbook.`
+      : "Import the latest verified playbook for review. Fixes use the saved assessment release.";
   }
 
   showSource(container, fix) {
@@ -589,7 +591,7 @@ class ComplianceFixLibrary {
       this.renderReview(this.reviewed);
       return;
     }
-    const terms = this.el("search").value.toLowerCase().match(/\S+/g) || [];
+    const terms = this.host.profileSearchTerms(this.el("search").value);
     const family = this.el("family").value;
     const filter = this.el("filter").value;
     const node = (...args) => this.host.node(...args);

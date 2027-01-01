@@ -13,6 +13,7 @@ from textual.fuzzy import Matcher
 from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
 
+from kerkov.core.choice_filter import filter_words
 from kerkov.tui.dialogs.stack import Dialog
 
 
@@ -96,7 +97,7 @@ class SelectDialog(Dialog[str]):
 
     def _refill(self, query: str) -> None:
         if self._match_words:
-            words = query.casefold().split()
+            words = filter_words(query)
             matches = []
             options = self._options if words else self._options[: self._initial_count]
             for option in options:

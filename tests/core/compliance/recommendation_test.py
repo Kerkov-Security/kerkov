@@ -1,9 +1,17 @@
 """Test platform matching for compliance recommendations."""
 
+from typing import get_args
+
 import pytest
 
-from kerkov.core.compliance.recommendation import NoMatchingProfile, recommend_profile
-from kerkov.core.compliance.scap_catalog import scap_preset
+from kerkov.core.compliance.recommendation import (
+    BENCHMARKS,
+    AssessmentGoal,
+    NoMatchingProfile,
+    profile_goal,
+    recommend_profile,
+)
+from kerkov.core.compliance.scap_catalog import scap_preset, scap_presets
 
 
 @pytest.mark.parametrize(
@@ -33,7 +41,7 @@ def test_rhel9_prefers_individual_stig_fixes_only_when_scanner_is_ready():
     header = "KERKOV_OS_RELEASE=Linux\n"
     ready = header + "KERKOV_OSCAP_READY=1\n"
     release = "ID=rhel\nVERSION_ID=9.9"
-    assert recommend_profile(ready + release, "stig")["id"] == "stig-rhel9-ssg-0.1.82"
+    assert recommend_profile(ready + release, "stig")["id"] == "stig-rhel9-ssg-latest"
     assert recommend_profile(header + release, "stig")["id"] == "mitre-rhel-9-stig"
     assert (
         recommend_profile(ready + "ID=rhel\nVERSION_ID=8.9", "stig")["id"]
@@ -48,7 +56,7 @@ def test_ubuntu_selective_fixes_require_the_matching_release_and_scanner(goal, p
     output = "KERKOV_OS_RELEASE=Linux\nKERKOV_OSCAP_READY=1\nID=ubuntu\nVERSION_ID="
     assert (
         recommend_profile(output + "24.04", goal)["id"]
-        == f"{profile}-ubuntu2404-ssg-0.1.82"
+        == f"{profile}-ubuntu2404-ssg-latest"
     )
     assert "ubuntu2404" not in recommend_profile(output + "22.04", goal)["id"]
     with pytest.raises(ValueError, match="No PCI DSS"):
@@ -69,7 +77,7 @@ def test_additional_catalog_profiles_require_exact_platform_and_tools(
 ):
     ready = "KERKOV_OS_RELEASE=Linux\nKERKOV_OSCAP_READY=1\n"
     release = f"ID={distro}\nVERSION_ID={version}"
-    assert recommend_profile(ready + release, goal)["id"] == expected + "-ssg-0.1.82"
+    assert recommend_profile(ready + release, goal)["id"] == expected + "-ssg-latest"
     for other in (
         "ID=rocky\nVERSION_ID=8.9",
         "ID=almalinux\nVERSION_ID=11.0",
@@ -116,3 +124,40 @@ def test_distribution_profile_choice_matches_ssh_probe_and_scanner_readiness(
     else:
         with pytest.raises(NoMatchingProfile, match="openscap_install"):
             recommend_profile(header + release, goal)
+
+
+@pytest.mark.parametrize(
+    "distro,version,goals",
+    [
+        ("rhel", "9.9", "nist hipaa cis_l2 bsi e8 anssi iec"),
+        ("rhel", "10.3", "nist hipaa cis_l2 bsi e8 anssi"),
+        ("almalinux", "9.9", "nist hipaa cis_l2 bsi e8 anssi iec"),
+        ("almalinux", "10.3", "hipaa cis_l2 bsi e8 anssi"),
+        ("rocky", "9.9", "nist hipaa cis_l2 bsi e8 anssi iec"),
+        ("rocky", "10.3", "nist hipaa cis_l2 bsi e8 anssi"),
+        ("debian", "12", "cis_l2 anssi"),
+        ("debian", "13", "cis_l2 anssi"),
+        ("ubuntu", "24.04", "cis_l2"),
+        ("ubuntu", "22.04", ""),
+        ("fedora", "43", ""),
+    ],
+)
+def test_new_goals_only_offer_native_profiles_with_remediation(distro, version, goals):
+    assert set(get_args(AssessmentGoal)) == {"hardening", *BENCHMARKS}
+    header = "KERKOV_OS_RELEASE=Linux\nKERKOV_OSCAP_READY=1\n"
+    probe = f"{header}ID={distro}\nVERSION_ID={version}"
+    for goal in BENCHMARKS.keys() - {"cis", "stig", "pci"}:
+        if goal not in goals.split():
+            with pytest.raises(NoMatchingProfile):
+                recommend_profile(probe, goal)
+            continue
+        choice = recommend_profile(probe, goal)
+        preset = scap_preset(choice["id"])
+        assert preset in scap_presets() and preset.matches(distro, version)
+        assert profile_goal(preset.id) == goal and not preset.mapping
+        if preset.package:
+            assert preset.playbook_sha256 and preset.matches_settings(preset.settings())
+        else:
+            assert preset.latest and not preset.sha256
+            assert not preset.matches_settings(preset.settings())
+            assert preset.matches_settings({**preset.settings(), "sha256": "a" * 64})

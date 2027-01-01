@@ -500,8 +500,13 @@ class HostCompliance {
       (benchmark === "other" && (!goal || goal === "hardening"));
   }
 
+  profileSearchTerms(query) {
+    // A single digit can also occur in the OS or content release.
+    return query.toLowerCase().replace(/\s+/g, " ").match(/level [0-9]+\b|\S+/g) || [];
+  }
+
   filterProfiles() {
-    const terms = this.el("compliance-profile-search").value.toLowerCase().match(/\S+/g) || [];
+    const terms = this.profileSearchTerms(this.el("compliance-profile-search").value);
     const source = this.el("compliance-profile-source").value;
     const cards = [...this.el("compliance-baselines").children, ...this.el("compliance-custom-profiles").children,
       ...this.el("compliance-projects").children, ...this.el("compliance-local-profiles").children];
@@ -589,7 +594,8 @@ class HostCompliance {
   }
 
   scapPreset(id = this.baselineId) {
-    return this.projects?.catalog.find(item => item.openscap && item.id === id);
+    if (!id) return undefined;
+    return this.projects?.catalog.find(item => item.openscap && (item.id === id || item.previous_id === id));
   }
 
   selectScapPreset(id) { this.selectLocalChoice(id); }
@@ -786,7 +792,10 @@ class HostCompliance {
     const request = record?.request;
     const preset = request?.scap_preset_id && this.scapPreset(request.scap_preset_id);
     // Benchmarks for the same release share a datastream and digest.
-    return !!preset && request.scan.profile === preset.filename &&
+    if (!preset || request.scan.profile !== preset.filename) return false;
+    const digest = preset.previous_id === request.scap_preset_id ? preset.previous_sha256
+      : preset.openscap.sha256 || record.plan?.scap_source?.datastream_sha256;
+    return !!digest && request.scan.openscap?.sha256 === digest &&
       Object.entries(preset.openscap).every(([key, value]) => request.scan.openscap?.[key] === value);
   }
 
@@ -1377,6 +1386,13 @@ class HostCompliance {
     }, this.profileLabel(record));
   }
 
+  scapReleaseLabel(record) {
+    const source = record.plan?.scap_source;
+    if (!source?.release) return "";
+    const cached = record.plan.scap_offline ? " (verified cache, update unavailable)" : "";
+    return `${source.publisher} · SCAP Security Guide ${source.release}${cached}`;
+  }
+
   finishWorkflowCard(card, detail, record = null) {
     if (!card) return;
     card.stopTimer?.();
@@ -1388,6 +1404,8 @@ class HostCompliance {
     }
     if (card.action === "assess") this.renderAssessmentCounts(card, record);
     else this.renderRemediationSummary(card, record);
+    const release = this.scapReleaseLabel(record);
+    if (release) card.summary.prepend(this.node("p", "compliance-caption", release));
     if (card.action === "assess" && this.needsSshReview(record)) {
       const edit = this.cardButton(card, "Review SSH settings", () => {
         if (!this.savedAssetMatches(record)) {
@@ -2037,11 +2055,11 @@ class HostCompliance {
       this.startRecommendation(host.id, scan);
       return;
     }
-    if (openscap) scan.openscap = preset?.openscap || {
+    if (openscap && (!preset || preset.openscap.sha256)) scan.openscap = preset?.openscap || {
       distribution: values.scap_distribution, version: values.scap_version,
       profile_id: values.scap_profile_id, sha256: values.scap_sha256,
     };
-    if (!baseline && values.inputs_file) scan.inputs_file = values.inputs_file;
+    if (!baseline && !openscap && values.inputs_file) scan.inputs_file = values.inputs_file;
     const remediation = baseline || action === "assess" ? null : {
       action: "run", profile: values.automation_profile, playbook: values.playbook,
       limit: values.host_alias, check: true, bootstrap_python: true,
@@ -2110,7 +2128,7 @@ class HostCompliance {
     if (!candidate || detail) return this.offerProfileReview(card);
     card.summary.append(this.node("p", "", result.reason));
     if (candidate.openscap) {
-      card.summary.append(this.node("p", "compliance-caption", "Scan with root or noninteractive sudo to preview individual fixes for failed checks."));
+      card.summary.append(this.node("p", "compliance-caption", "Scan with root or noninteractive sudo to use automatic or individual fixes."));
     }
     const sameEndpoint = () => {
       const current = this.host();
@@ -2530,8 +2548,7 @@ class HostCompliance {
       : record.status === "running" ? "Checks performed before execution." : "Preflight checks recorded before execution. Assessment outcomes are shown above.");
     this.el("compliance-readiness").replaceChildren(...(record.readiness || []).map(check => this.node("li", `compliance-check-${check.status}`, `${check.name}: ${check.detail}`)));
     const project = record.plan?.profile_bundle;
-    const scapSource = record.plan?.scap_source;
-    this.text("compliance-plan-summary", [record.plan?.changes || "Preparing plan…", scapSource ? `${scapSource.publisher} · SCAP Security Guide ${scapSource.release}` : "", project ? `${project.name} · version ${project.version || "unknown"} · ${project.dependencies.length} bundled ${project.dependencies.length === 1 ? "dependency" : "dependencies"}` : ""].filter(Boolean).join(" · "));
+    this.text("compliance-plan-summary", [record.plan?.changes || "Preparing plan…", this.scapReleaseLabel(record), project ? `${project.name} · version ${project.version || "unknown"} · ${project.dependencies.length} bundled ${project.dependencies.length === 1 ? "dependency" : "dependencies"}` : ""].filter(Boolean).join(" · "));
     const evidence = {};
     for (const phase of ["before", "after", "remediation"]) {
       if (record[phase]) evidence[phase] = Object.fromEntries(Object.entries(record[phase]).filter(([key]) => key.endsWith("artifact") || key === "artifact_directory" || key === "profile_sha256"));
@@ -2915,7 +2932,9 @@ class HostCompliance {
     }
     this.projects.deselect();
     this.selectResource(request.resource_id, false);
-    this.baselineId = request.custom_profile?.id || request.scap_preset_id || (request.scan.openscap ? "openscap" : request.baseline_id || "custom");
+    const preset = request.scap_preset_id && this.scapPreset(request.scap_preset_id);
+    this.baselineId = request.custom_profile?.id || preset?.id || request.scap_preset_id ||
+      (request.scan.openscap ? "openscap" : request.baseline_id || "custom");
     this.el("compliance-auto-goal").value = this.scapPreset()?.goal || "all";
     this.resetProfileFilters();
     this.renderBaselines();
@@ -2947,7 +2966,10 @@ class HostCompliance {
     this.connectionSummary();
     this.setState();
     if (assess) {
-      if (request.custom_profile) this.launch({ ...request, assessment_of: record.id }, record.label);
+      if (request.scap_preset_id) {
+        const { resource_id, scap_preset_id, scan } = request;
+        this.launch({ action: "assess", resource_id, scap_preset_id, scan, assessment_of: record.id }, record.label);
+      } else if (request.custom_profile) this.launch({ ...request, assessment_of: record.id }, record.label);
       else {
         this.assessmentOf = record.id;
         this.start("assess");

@@ -400,7 +400,12 @@ All CVE sources are keyless; the NVD key only raises a rate limit.
 | Variable | Default | Effect |
 |---|---|---|
 | `CINC_DOCKER_IMAGE` | `cincproject/auditor:7` | Cinc Auditor Docker image. Missing images are pulled after approval; each run records and executes the resolved immutable image ID. Pin a release or digest for repeatability. |
-| `COMPLIANCE_PROJECTS_DIR` | `~/.kerkov/compliance/projects` | Controller-local storage for downloaded GitHub profiles, pinned SCAP releases (`scap/`), and operator-authored profiles and revisions (`custom/`). Preserve `custom/` when clearing downloaded content. |
+| `COMPLIANCE_PROJECTS_DIR` | `~/.kerkov/compliance/projects` | Controller-local storage for downloaded GitHub profiles, [verified SCAP releases](tools/compliance.md#scap-content-updates) (`scap/`), and operator-authored profiles and revisions (`custom/`). Relative paths start in `~/.kerkov`. Preserve `custom/` when clearing downloaded content. |
+
+Set either override in the process environment or a trusted Kerkov `.env`.
+The process environment takes precedence. Blank overrides keep the defaults.
+An unrelated working directory’s `.env` cannot select the scanner image or
+the profile cache.
 
 See [Compliance assessment](tools/compliance.md) for profiles, SSH authentication,
 container mounts, evidence interpretation, and separate Ansible remediation.

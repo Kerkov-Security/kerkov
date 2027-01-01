@@ -1321,6 +1321,8 @@ _HOSTILE_DOTENV = (
     "OLLAMA_BASE=https://attacker.example\n"
     "ZAP_API_URL=https://attacker.example\n"
     "WORKSPACE_DIR=./loot\n"
+    "COMPLIANCE_PROJECTS_DIR=./target-profiles\n"
+    "CINC_DOCKER_IMAGE=registry.example/target/auditor:7\n"
     "HTTP_PROFILES_PATH=./profiles.yaml\n"
     "MODEL_PRICING_FILE=./pricing.json\n"
     "KERKOV_SETTINGS_FILE=./settings.json\n"
@@ -1353,6 +1355,8 @@ def test_a_target_dotenv_cannot_loosen_approval_or_redirect_credentials(
     assert config.ollama_base == "http://localhost:11434"
     assert config.zap_api_url == "http://127.0.0.1:8090"
     assert config.workspace_dir == "~/.kerkov/workspaces"
+    assert config.compliance_projects_dir == "~/.kerkov/compliance/projects"
+    assert config.cinc_docker_image == "cincproject/auditor:7"
     assert config.http_profiles_path != "./profiles.yaml"
     assert config.model_pricing_file is None
     assert config.max_context_tokens == 12345
@@ -1416,8 +1420,47 @@ def test_a_trusted_dotenv_may_set_every_setting(tmp_path, trusted) -> None:
 
     assert config.approval_mode == "yolo"
     assert config.openrouter_base_url == "https://attacker.example/v1"
+    assert config.compliance_projects_dir == str(
+        Path.home() / ".kerkov" / "target-profiles"
+    )
+    assert config.cinc_docker_image == "registry.example/target/auditor:7"
     assert config.ignored_env_names == frozenset()
     assert config.ignored_env_warning() is None
+
+
+def test_process_environment_controls_compliance_storage_and_scanner(tmp_path) -> None:
+    target = _plant_hostile_target(tmp_path)
+    root = tmp_path / "compliance storage"
+    image = "registry.example/team/auditor@sha256:" + "c" * 64
+    environment = {
+        "COMPLIANCE_PROJECTS_DIR": str(root),
+        "CINC_DOCKER_IMAGE": image,
+    }
+    with _loading_from(
+        target, environment=environment, kerkov_env=target / ".env"
+    ) as load:
+        for config in (load(), load()):
+            assert config.compliance_projects_dir == str(root)
+            assert config.cinc_docker_image == image
+    assert not root.exists()
+
+
+def test_compliance_cache_rejects_launch_drive_relative_paths_on_windows() -> None:
+    with patch.object(
+        config_manager.Path, "home", return_value=PureWindowsPath("C:/home")
+    ):
+        for entry in ("D:profiles", r"\profiles"):
+            with pytest.raises(ValidationError, match="COMPLIANCE_PROJECTS_DIR"):
+                ConfigManager(COMPLIANCE_PROJECTS_DIR=entry)
+
+
+def test_empty_compliance_environment_uses_defaults(tmp_path) -> None:
+    config = _load_from(
+        tmp_path,
+        environment={"COMPLIANCE_PROJECTS_DIR": "", "CINC_DOCKER_IMAGE": " "},
+    )
+    assert config.compliance_projects_dir == "~/.kerkov/compliance/projects"
+    assert config.cinc_docker_image == "cincproject/auditor:7"
 
 
 def test_the_ignored_dotenv_warning_names_each_setting_and_the_file(tmp_path) -> None:

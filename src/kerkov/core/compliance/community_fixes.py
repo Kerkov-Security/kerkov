@@ -26,7 +26,7 @@ from kerkov.core.compliance.scap_catalog import (
     ScapPreset,
     cached_scap_playbook,
     prepare_scap_playbook,
-    read_scap_playbook,
+    review_scap_playbook,
     scap_presets,
 )
 from kerkov.core.private_files import prepare_private_parent, write_private_json
@@ -204,7 +204,7 @@ def _catalog() -> dict[str, CommunityFix]:
                     "scap-security-guide",
                     release["url"],
                     release["release"],
-                    release["archive_sha256"],
+                    release.get("archive_sha256", ""),
                 ),
                 scap=preset,
             )
@@ -524,10 +524,11 @@ class CommunityFixStore:
     def _read_review(self, fix: CommunityFix) -> dict[str, Any]:
         entry = self._entry(fix, verify=not fix.scap)
         if not entry:
-            raise ValueError("Import the pinned source before reviewing the playbook.")
+            raise ValueError("Import the source before reviewing the playbook.")
         path = Path(entry["playbook"])
         if fix.scap:
-            raw = read_scap_playbook(path, fix.scap)
+            raw, source = review_scap_playbook(self.projects_root, path, fix.scap)
+            entry.update(source)
             sha256 = hashlib.sha256(raw).hexdigest()
         else:
             with path.open("rb") as handle:

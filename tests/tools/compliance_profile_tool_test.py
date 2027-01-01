@@ -122,7 +122,12 @@ def test_profile_preview_includes_all_workflow_choices_without_preparation(
     assert listing == result.metadata
     choices = listing["openscap"]
     preview, _ = normalize_tool_output(result.output)
-    assert json.dumps({"openscap": choices}, indent=2).removesuffix("\n}") in preview
+    if action == "list":
+        assert json.dumps({"openscap": choices}, separators=(",", ":"))[:-1] in preview
+    else:
+        assert (
+            json.dumps({"openscap": choices}, indent=2).removesuffix("\n}") in preview
+        )
     assert "including partial mappings" in choices["workflow"]
     assert "Scan host" in choices["web"]
     assert "Automatic fixes" in choices["web"]

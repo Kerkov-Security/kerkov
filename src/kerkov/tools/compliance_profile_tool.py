@@ -28,11 +28,18 @@ from kerkov.core.run_workspace import get_current_workspace
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
 
 
-def _openscap_choices() -> dict[str, Any]:
+def _openscap_choices(*, compact: bool) -> dict[str, Any]:
     """Keep every workflow choice together in the model's bounded list preview."""
     platforms: dict[str, list[str]] = {}
     for preset in scap_presets():
         platforms.setdefault(preset.benchmark.title, []).append(preset.platform)
+    if compact:
+        return {
+            "workflow": "Automatic fixes for eligible failures, including partial mappings.",
+            "web": "Scan host, then Automatic fixes.",
+            "cli_tui": "/assess (host, benchmark), then /assess fix.",
+            "automatic_fixes": platforms,
+        }
     return {
         "workflow": (
             "All profiles here, including partial mappings, support Automatic fixes. "
@@ -144,7 +151,9 @@ class ComplianceProfileTool(BaseTool):
         params = ComplianceProfileParams.model_validate(toolParams.model_dump())
         try:
             if params.action in {"benchmarks", "list"}:
-                result: dict[str, Any] = {"openscap": _openscap_choices()}
+                result: dict[str, Any] = {
+                    "openscap": _openscap_choices(compact=params.action == "list")
+                }
                 if params.action == "list":
                     result.update(
                         catalog=profile_catalog(),
@@ -184,7 +193,13 @@ class ComplianceProfileTool(BaseTool):
                         timeout_seconds=params.timeout_seconds,
                     )
             return ToolResult(
-                success=True, output=json.dumps(result, indent=2), metadata=result
+                success=True,
+                output=(
+                    json.dumps(result, separators=(",", ":"))
+                    if params.action == "list"
+                    else json.dumps(result, indent=2)
+                ),
+                metadata=result,
             )
         except (
             OSError,

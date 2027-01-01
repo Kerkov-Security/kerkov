@@ -21,6 +21,7 @@ from kerkov.core.compliance.custom_profiles import CustomProfile, CustomProfileS
 from kerkov.core.compliance.recommendation import OS_RELEASE_PROBE
 from kerkov.core.compliance.scap_catalog import ScapPreset, scap_preset
 from kerkov.core.compliance.scap_modules import SCAP_MODULES, ScapModule
+from kerkov.core.compliance.scap_releases import ScapRelease
 from kerkov.core.compliance.workflows import WorkflowRequest, WorkflowStore
 from kerkov.core.docker_command import CommandResult
 from kerkov.core.knowledge_base.models import LedgerEntry
@@ -268,7 +269,7 @@ async def test_custom_profile_run_pins_saved_checks_and_reassesses_snapshot(tmp_
             "pci",
             "** WARNING: connection is not using a post-quantum key exchange algorithm.\n"
             "KERKOV_OS_RELEASE=Linux\nID=rhel\nVERSION_ID=9.9",
-            "pci-dss-rhel9-ssg-0.1.82",
+            "pci-dss-rhel9-ssg-latest",
         ),
     ],
 )
@@ -317,6 +318,86 @@ async def test_auto_detection_uses_shared_tool_approval_on_bound_endpoint(
             session, {**content, "resource_id": 9}, bus, EventInterrupt(), "detect"
         )
     assert session.engine.execute_tool_call.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_current_catalog_release_is_bound_by_controller_and_saved_for_rescan(
+    tmp_path,
+):
+    session = _create_mock_session(tmp_path)
+    preset = scap_preset("cui-rhel10-ssg-latest")
+    raw = (
+        (Path(__file__).parents[1] / "core/compliance/fixtures/openscap-datastream.xml")
+        .read_bytes()
+        .replace(b"xccdf_example_profile_server", preset.profile_id.encode())
+    )
+    path = tmp_path / preset.filename
+    path.write_bytes(raw)
+    release = ScapRelease(version="0.1.83", sha256="a" * 64, sha512="b" * 128, size=123)
+    bound = replace(
+        preset,
+        upstream=release,
+        sha256=hashlib.sha256(raw).hexdigest(),
+        upstream_playbook_sha256="c" * 64,
+    )
+    request = _create_mock_request(
+        tmp_path, action="assess", baseline_id=None, scap_preset_id=preset.id
+    ).model_dump()
+    request["scan"]["profile"] = preset.filename
+    with (
+        patch(
+            "kerkov.core.workflows.compliance.ansible_binary",
+            return_value="/bin/ansible-playbook",
+        ),
+        patch(
+            "kerkov.core.workflows.compliance.resolve_scap_release",
+            new=AsyncMock(return_value=(bound, False)),
+        ) as resolve,
+        patch(
+            "kerkov.core.workflows.compliance.prepare_scap_preset",
+            new=AsyncMock(return_value=path),
+        ) as prepare,
+    ):
+        for changed in (
+            {"openscap": bound.settings()},
+            {"inputs_file": "vars.yml"},
+            {"profile": "another.xml"},
+        ):
+            with pytest.raises(ValueError, match="selected catalog profile"):
+                build_run(
+                    session,
+                    {**request, "scan": {**request["scan"], **changed}},
+                    "changed",
+                )
+        with pytest.raises(ValueError, match="assessment only"):
+            build_run(session, {**request, "action": "preview"}, "invalid")
+        run = build_run(session, request, "new")
+        await run.prepare()
+        await run.flush()
+        assert resolve.await_args.args[1:] == (preset, None)
+        assert (
+            run.request.scan.openscap.model_dump()
+            == run.scan["openscap"]
+            == bound.settings()
+        )
+        assert run.record["request"] == run.request.model_dump()
+        assert run.record["signature"] == run.request.signature()
+        assert run.record["plan"]["scap_source"] == bound.source()
+        recheck = {**run.record["request"], "assessment_of": run.record["id"]}
+        retry = build_run(session, recheck, "retry")
+        await retry.prepare()
+        await retry.flush()
+        assert resolve.await_args.args[1:] == (preset, bound.source())
+        assert retry.record["plan"]["scap_source"] == bound.source()
+        assert Path(retry.scan["profile"]).read_bytes() == raw
+        prepare.assert_awaited_once()
+        resolve.return_value = (replace(bound, sha256="d" * 64), False)
+        with pytest.raises(ValueError, match="saved assessment"):
+            await build_run(session, recheck, "substitution").prepare()
+        run.record["plan"].pop("scap_source")
+        run.store.save(run.record)
+        with pytest.raises(ValueError, match="Missing release"):
+            await build_run(session, recheck, "missing").prepare()
 
 
 @pytest.mark.asyncio
@@ -585,6 +666,16 @@ async def test_scap_saved_preview_binds_selected_tasks_and_verifies_after_apply(
             )
         with pytest.raises(ValueError, match="Select individual OpenSCAP checks"):
             build_run(session, {**apply_request, "scap_rule_ids": None}, "different")
+        changed_plan = {
+            **preview.record["plan"],
+            "scap_source": {"release": "different"},
+        }
+        preview.store.save({**preview.record, "plan": changed_plan})
+        mismatch = build_run(session, apply_request, "changed-release")
+        with pytest.raises(ValueError, match="preview does not match"):
+            await mismatch.prepare()
+        await mismatch.flush()
+        preview.store.save(preview.record)
         apply = build_run(session, apply_request, "apply")
         await apply.prepare()
         assert apply.remediation["check"] is False
@@ -628,10 +719,8 @@ async def test_scap_saved_preview_binds_selected_tasks_and_verifies_after_apply(
         await apply.finish(EventInterrupt())
         assert apply.record["status"] == "verified"
         saved = apply.store.load(apply.record["id"])
-        assert (
-            f"{rule.split('content_rule_')[-1]} · fail → pass"
-            in saved["scap_verification"]
-        )
+        assert "Check account configuration · fail → pass" in saved["scap_verification"]
+        assert saved["plan"]["scap_fixes"]["selected"] == [rule]
 
         tampered = build_run(session, apply_request, "tampered")
         await tampered.prepare()
