@@ -86,6 +86,16 @@ or saved data, for example `feat(cli)!: Replace the recon mode with red`.
 Editing the title reruns the check. Dependabot pull requests are exempt. To add
 a type or scope, change this page and `.github/workflows/pr-title.yml` together.
 
+## Review and merging
+
+Outside contributors work from a fork and open a pull request against `main`.
+Every pull request needs an approving review from a maintainer listed in
+`.github/CODEOWNERS`, and only maintainers can merge. Pushing new commits
+dismisses earlier approvals. Maintainers can bypass the review requirement.
+
+Claude may also review a pull request. Its approval is advice to the maintainers
+and does not replace theirs.
+
 ## Local checks
 
 `pyproject.toml` configures these local checks. Limit formatting to the files
