@@ -61,14 +61,11 @@ def _assessment(page, *, automatic=False, saved=False):
     _open(page, cached=True, configure=False)
     _reply(page, "compliance.project.cached", url=URL, project=_ready())
     record, role = _create_mock_failed_assessment(page)
-    option = page.get_by_role("checkbox", name="Automatic fixes", exact=True)
-    expect(option).not_to_be_checked()
+    expect(page.get_by_role("checkbox", name="Automatic fixes")).to_have_count(0)
     if saved:
         emit(page, "compliance.snapshot", {"context_id": "context-1", "runs": [record]})
     else:
-        if automatic:
-            option.check()
-        name = "Scan & fix automatically" if automatic else "Scan host"
+        name = "Automatic fixes" if automatic else "Scan host"
         page.get_by_role("button", name=name, exact=True).click()
         request = last_request(page, "compliance.run")
         record["request"] = request["workflow_request"]
@@ -129,7 +126,7 @@ def _preview_record(record, role):
 
 
 @pytest.mark.parametrize("width", [390, 1024, 1366])
-def test_automatic_fixes_sits_with_the_action_and_resets_on_endpoint_edit(
+def test_automatic_fixes_is_a_distinct_action_bound_to_the_displayed_endpoint(
     dashboard: Page, width
 ):
     page = dashboard
@@ -137,17 +134,18 @@ def test_automatic_fixes_sits_with_the_action_and_resets_on_endpoint_edit(
     _open(page, cached=True, configure=False)
     _reply(page, "compliance.project.cached", url=URL, project=_ready())
     actions = page.locator(".compliance-main-actions")
-    option = actions.get_by_role("checkbox", name="Automatic fixes", exact=True)
+    option = actions.get_by_role("button", name="Automatic fixes", exact=True)
     selected = page.locator("#compliance-selection")
     expect(selected).to_contain_text("root@example.com:2222")
-    expect(option).not_to_be_checked()
+    expect(actions.locator("button.inventory-primary:visible")).to_have_text(
+        "Automatic fixes"
+    )
+    expect(option).to_have_accessible_description(re.compile("interrupt access"))
     expect(page.locator("#compliance-launch-heading")).to_be_focused()
     expect(option).to_be_in_viewport(ratio=1)
     expect(actions.get_by_role("button", name="Scan host")).to_be_in_viewport(ratio=1)
-    option.check()
-    expect(
-        actions.get_by_role("button", name="Scan & fix automatically")
-    ).to_be_visible()
+    expect(option).not_to_have_css("box-shadow", "none")
+    assert not sent(page, "compliance.run")
     expect(page.locator("#compliance-role-option")).to_contain_text("interrupt access")
     expect(page.locator("#compliance-role-option")).to_be_visible()
     expect(page.locator("#compliance-settings-status")).to_contain_text(
@@ -161,9 +159,9 @@ def test_automatic_fixes_sits_with_the_action_and_resets_on_endpoint_edit(
         page.locator("#compliance-connection > summary").click()
     port.fill("2223")
     expect(selected).to_contain_text("root@example.com:2223")
-    expect(option).not_to_be_checked()
+    expect(option).to_be_visible()
     expect(actions.get_by_role("button", name="Scan host")).to_be_visible()
-    expect(page.locator("#compliance-role-option")).to_be_hidden()
+    expect(page.locator("#compliance-role-option")).to_be_visible()
     assert not sent(page, "compliance.run")
 
 
@@ -352,8 +350,7 @@ def test_restart_after_docker_failure_reuses_the_scan_without_automatic_fixes(
     _reply(page, "compliance.project.cached", url=URL, project=_ready())
     record, _ = _create_mock_failed_assessment(page)
     result, _ = _create_mock_failed_assessment(page)
-    page.get_by_role("checkbox", name="Automatic fixes", exact=True).check()
-    page.get_by_role("button", name="Scan & fix automatically").click()
+    page.get_by_role("button", name="Automatic fixes", exact=True).click()
     first = last_request(page, "compliance.run")
     record.update(
         request=first["workflow_request"],
@@ -559,10 +556,7 @@ def test_auto_requires_explicit_choice_before_scan_or_in_fix_review(
         )
         review = page.get_by_role("article", name="Compliance fix review")
         assert not sent(page, "compliance.project.prepare")
-        review.get_by_role(
-            "checkbox", name="Automatically apply the whole role"
-        ).check()
-        review.get_by_role("button", name="Preview & apply whole role").click()
+        review.get_by_role("button", name="Automatic fixes", exact=True).click()
     request, preview = _preview(page, record, role)
     _finish(page, request, preview)
     emit(page, "user.message.complete", {"message_id": request["message_id"]})
@@ -736,7 +730,7 @@ def test_failed_import_requires_manual_retry(dashboard: Page):
     card = page.get_by_role("article", name="Compliance assessment")
     expect(card).to_contain_text("Approval denied. Preview did not start.")
     expect(card.get_by_role("button", name="Retry preview")).to_be_visible()
-    expect(card.get_by_role("checkbox")).not_to_be_checked()
+    expect(card.get_by_role("button", name="Automatic fixes")).to_have_count(0)
     assert len(sent(page, "compliance.run")) == 1
 
 
@@ -803,7 +797,7 @@ def test_failed_preview_shows_partial_estimate_and_opens_the_log(dashboard: Page
     expect(card).not_to_contain_text("[no_log]")
     expect(card).not_to_contain_text("Ansible check mode predicts")
     expect(card.get_by_role("button", name="Retry preview")).to_be_visible()
-    expect(card.get_by_role("checkbox")).not_to_be_checked()
+    expect(card.get_by_role("button", name="Automatic fixes")).to_have_count(0)
     expect(page.get_by_role("button", name="Apply whole role & verify")).to_have_count(
         0
     )
@@ -945,12 +939,12 @@ def _recommended_rhel9_stig_assessment(page: Page):
     assert _recommend_linux(page, "stig", 9, projects=[project]) == "mitre-rhel-9-stig"
     card = page.get_by_role("article", name="Compliance assessment")
     action = card.locator("button.inventory-primary:visible")
-    expect(action).to_have_text("Review recommended profile")
-    action.click()
+    expect(action).to_have_text("Automatic fixes")
+    card.get_by_role("button", name="Review recommended profile").click()
     _reply(page, "compliance.project.cached", url=url, project=project)
     scan = page.locator("#compliance-setup button.inventory-primary:visible")
-    expect(scan).to_have_text("Scan host")
-    scan.click()
+    expect(scan).to_have_text("Automatic fixes")
+    page.get_by_role("button", name="Scan host", exact=True).click()
     launch = last_request(page, "compliance.run")
     record.update(label=project["name"], request=launch["workflow_request"])
     record["plan"]["profile_bundle"]["name"] = project["name"]
@@ -973,7 +967,11 @@ def test_role_review_reuses_preparation_and_keeps_manual_preview(
     )
     assessment = page.get_by_role("article", name="Compliance assessment").last
     primary = assessment.locator("button.inventory-primary:visible")
-    expect(primary).to_have_text("Review source & failed checks")
+    expect(primary).to_have_text("Automatic fixes")
+    assert (
+        primary.evaluate("el => getComputedStyle(el, '::after').animationName")
+        == "none"
+    )
     secondary = assessment.get_by_role("button", name="View assessment results")
     secondary_color = secondary.evaluate("el => getComputedStyle(el).backgroundColor")
     expect(primary).not_to_have_css("background-color", secondary_color)
@@ -982,7 +980,7 @@ def test_role_review_reuses_preparation_and_keeps_manual_preview(
         page, "compliance.fix.plan", run_id=record["id"], failed=1, errors=0, checks=[]
     )
     review = page.get_by_role("article", name="Compliance fix review")
-    expect(primary).to_have_css("background-color", secondary_color)
+    expect(primary).to_have_count(0)
     expect(review.locator("button.inventory-primary:visible")).to_have_text(
         "Import for source review"
     )
@@ -992,7 +990,7 @@ def test_role_review_reuses_preparation_and_keeps_manual_preview(
     _import(page, {**role, "preview": "Example role playbook"})
     expect(review.get_by_text("Playbook source")).to_be_visible()
     expect(review.locator("button.inventory-primary:visible")).to_have_text(
-        "Preview whole role"
+        "Automatic fixes"
     )
     assert len(sent(page, "compliance.run")) == (2 if recommended else 1)
     review.get_by_role("button", name="Preview whole role").click()
@@ -1105,4 +1103,4 @@ def test_no_auto_apply_after_interrupted_or_unverified_preview(dashboard: Page, 
     )
     preview_card = page.get_by_role("article", name="Compliance preview")
     expect(preview_card.get_by_role("button", name="Retry preview")).to_be_visible()
-    expect(preview_card.get_by_role("checkbox")).not_to_be_checked()
+    expect(preview_card.get_by_role("button", name="Automatic fixes")).to_have_count(0)

@@ -1,5 +1,6 @@
 """Catalog and URL preparation stay separate from target assessments."""
 
+import re
 import sys
 
 import pytest
@@ -165,7 +166,7 @@ def test_catalog_first_use_requires_explicit_preparation_before_assessment(
     _reply(page, "compliance.project.cached", url=URL, project=_ready())
     expect(page.locator("#compliance-project-status")).to_contain_text("reused until")
     expect(page.locator("#compliance-project-prepare")).to_be_hidden()
-    _expect_setup_action(page, "Scan host")
+    _expect_setup_action(page, "Automatic fixes")
     expect(page.locator('[data-compliance-action="preview"]')).to_be_disabled()
     expect(page.get_by_role("button", name="Apply fixes", exact=True)).to_be_hidden()
     expect(page.locator("#compliance-local-profile")).to_be_hidden()
@@ -386,9 +387,9 @@ def test_automatic_fixes_shows_profile_guidance_before_running(dashboard: Page):
     _reply(page, "compliance.projects", projects=[profile])
     page.locator('[data-compliance-project="mitre-rhel-9-stig"]').click()
     _reply(page, "compliance.project.cached", url=url, project=profile)
-    option = page.get_by_role("checkbox", name="Automatic fixes", exact=True)
-    expect(option).not_to_be_checked()
-    option.check()
+    expect(
+        page.locator("#compliance-setup button.inventory-primary:visible")
+    ).to_have_text("Automatic fixes")
     notice = page.locator("#compliance-role-option")
     expect(notice).to_be_visible()
     expect(notice).to_contain_text("Compare the benchmark release")
@@ -418,13 +419,16 @@ def _opt_in_to_recommended_role(page: Page, cached: bool):
     )
     emit(page, "user.message.complete", {"message_id": request["message_id"]})
     card = page.get_by_role("article", name="Compliance assessment")
-    option = card.get_by_role("checkbox", name="Automatic fixes")
-    expect(option).not_to_be_checked()
-    option.check()
-    label = (
-        "Scan & fix automatically" if cached else "Review profile for automatic fixes"
+    automatic = card.get_by_role("button", name="Automatic fixes", exact=True)
+    review = card.get_by_role("button", name="Review recommended profile")
+    expect(card.get_by_role("checkbox")).to_have_count(0)
+    expect(card.locator("button.inventory-primary:visible")).to_have_text(
+        "Automatic fixes"
     )
-    card.get_by_role("button", name=label).click()
+    expect(automatic).to_have_accessible_description(re.compile("interrupt access"))
+    assert abs(automatic.bounding_box()["y"] - review.bounding_box()["y"]) < 2
+    assert len(sent(page, "compliance.run")) == 1
+    automatic.click()
     expect(page.locator("#conversation-view")).to_be_visible()
     return card
 
@@ -1242,7 +1246,7 @@ def test_refresh_requires_review_and_rechecks_the_available_copy_before_scanning
     expect(refresh).to_be_hidden()
     _expect_setup_action(page, "Update to ccccccc")
     page.locator("#compliance-customize-done").click()
-    _expect_setup_action(page, "Scan host")
+    _expect_setup_action(page, "Automatic fixes")
     page.locator("#compliance-customize").click()
     _expect_setup_action(page, "Update to ccccccc")
     update.click()

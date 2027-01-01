@@ -74,7 +74,7 @@ class HostCompliance {
       const heading = this.el("compliance-launch-heading");
       heading.focus({ preventScroll: true });
       // On narrow screens the ready profile can add a row below the fold.
-      const block = window.matchMedia("(max-width: 560px)").matches ? "center" : "nearest";
+      const block = window.matchMedia("(max-width: 1050px)").matches ? "center" : "nearest";
       heading.closest(".compliance-launch").scrollIntoView({ block });
     });
     this.el("compliance-profile-clear").addEventListener("click", () => {
@@ -492,7 +492,6 @@ class HostCompliance {
   }
 
   assessmentAction() {
-    if (this.fixes.scanOption?.input.checked) return "Scan & fix automatically";
     return this.baselineId === "auto" ? "Find matching profile" : "Scan host";
   }
 
@@ -515,8 +514,7 @@ class HostCompliance {
       : missingAccess && !this.accessDirty && !this.sshReview ? `${action} looks up SSH access recorded in this engagement.`
       : missing.length ? "Review the missing details in Customize."
       : this.baselineId === "auto" ? "Check the Linux release over SSH to get a recommendation before scanning."
-      : this.fixes.scanOption?.input.checked ? "If checks fail, preview the whole role. Apply after a successful preview, then verify."
-      : this.fixes.scanOption ? "Scan only. Review any failed checks before choosing fixes."
+      : this.fixes.scanOption ? ComplianceFixLibrary.scanNotice
       : this.baselineId === "remote" && this.fixes.roleFor(this.projects.ready?.url) &&
         this.field("user").value.trim() !== "root" && !this.field("sudo").checked
         ? "Scan only. Automatic fixes require root access or noninteractive sudo."
@@ -807,7 +805,8 @@ class HostCompliance {
     if (missing && (this.sshReview || this.accessDirty || !this.hasProfileSettings())) return this.el("compliance-customize");
     if (this.baselineId === "auto" && this.recommendationOutcome === "missing") return this.el("compliance-auto-goal");
     const preview = this.form.querySelector('[data-compliance-action="preview"]');
-    return preview.hidden ? this.form.querySelector('[data-compliance-action="assess"]') : preview;
+    if (!preview.hidden) return preview;
+    return this.fixes.scanOption?.button || this.form.querySelector('[data-compliance-action="assess"]');
   }
 
   resultAction() {
@@ -1336,8 +1335,9 @@ class HostCompliance {
       this.offerDockerCheck(record, card.status, restart);
     }
     const role = card.action === "assess" && this.fixes.assessmentRole(record);
+    let automatic;
     if (role) {
-      this.fixes.offerRole(card, record, role);
+      automatic = this.fixes.offerRole(card, record, role);
       card.controls.append(this.cardButton(card, "Review source & failed checks", () => this.reviewFixes(record)));
     } else if (card.action === "assess" && this.canPreviewFixes(record)) {
       const preview = this.cardButton(card, "Preview fixes", () => this.previewSavedRun(record, card.status), true);
@@ -1415,7 +1415,7 @@ class HostCompliance {
     if (log) card.controls.append(log);
     if (!card.status.querySelector("[data-docker-check]")) {
       // Prefer reviewing warnings before applying a role. Docker recovery manages its own check/restart pair.
-      this.setCardPrimary(card, ...previewSelection, card.apply && log, ...card.controls.children);
+      this.setCardPrimary(card, ...previewSelection, card.apply && log, automatic, ...card.controls.children);
     }
     card.moveToLatest();
   }
@@ -1706,8 +1706,9 @@ class HostCompliance {
     return this.assessmentFields().slice(COMPLIANCE_SSH_FIELDS.length).every(name => this.fieldComplete(name));
   }
 
-  scanHost() {
+  scanHost(autoRole = null) {
     if (!this.inventory.canWrite() || this.pendingAssessment) return;
+    if (autoRole && this.fixes.scanOption?.role !== autoRole) return;
     const remote = this.baselineId === "remote";
     if (remote && !this.projects.ready) return;
     if (!this.hosts().length && !this.readiness.blockers.length) {
@@ -1731,7 +1732,7 @@ class HostCompliance {
     const card = this.assessmentConversation();
     card.controls.replaceChildren();
     if (this.hasSshAccess()) {
-      this.start("assess");
+      this.start("assess", autoRole);
       return;
     }
     this.pendingAssessment = {
@@ -1858,7 +1859,7 @@ class HostCompliance {
     field.focus();
   }
 
-  start(action) {
+  start(action, autoRole = null) {
     const assessmentOf = this.assessmentOf;
     this.assessmentOf = null;
     const host = this.host();
@@ -1928,8 +1929,7 @@ class HostCompliance {
       vars_files: values.vars_file ? [values.vars_file] : [],
     };
     const label = custom?.name || baseline?.name || preset?.name || (openscap ? values.scap_profile_id : this.baselineId === "remote" ? this.projects.selectedName() : "Custom baseline");
-    const option = this.fixes.scanOption;
-    const autoRole = action === "assess" && !assessmentOf && this.baselineId === "remote" && option?.input.checked ? option.role : null;
+    if (autoRole && (action !== "assess" || assessmentOf || this.baselineId !== "remote" || this.fixes.scanOption?.role !== autoRole)) return;
     this.launch({
       action, resource_id: host.id, baseline_id: baseline?.id || null, scan,
       ...(preset ? { scap_preset_id: preset.id } : {}),
@@ -2000,14 +2000,7 @@ class HostCompliance {
           : scan[name] === this.field(name).value.trim()) && scan.sudo === this.field("sudo").checked;
     };
     const role = (scan.user === "root" || scan.sudo) && this.fixes.roleFor(candidate.url);
-    let auto;
-    if (role) {
-      const notice = this.fixes.roleNotice(role);
-      auto = this.fixes.autoOption(notice, "Automatic fixes. If checks fail, preview the whole role. Apply after a successful preview, then verify.");
-      card.summary.append(notice);
-    }
-    const action = candidate.openscap ? "Scan with recommended profile" : "Review recommended profile";
-    const scanButton = this.cardButton(card, action, () => {
+    const proceed = automatic => {
       if (this.el("compliance-auto-goal").value !== goal) {
         card.status.textContent = "The assessment goal changed. Request a new recommendation for the current goal.";
         return this.offerProfileReview(card);
@@ -2017,11 +2010,10 @@ class HostCompliance {
         return this.offerProfileReview(card);
       }
       card.controls.replaceChildren();
-      if (auto) auto.disabled = true;
       if (candidate.openscap) {
         this.selectScapPreset(candidate.id);
         this.scanHost();
-      } else if (auto?.checked) {
+      } else if (automatic) {
         this.projects.select(candidate.url, { card, scan, role, resourceId, sameEndpoint });
       } else {
         this.projects.select(candidate.url);
@@ -2029,13 +2021,19 @@ class HostCompliance {
         this.inventory.showView("compliance");
         this.el("compliance-launch-heading").focus();
       }
-    }, true);
-    auto?.addEventListener("change", () => {
-      scanButton.textContent = auto.checked ? (this.projects.cache.has(candidate.url)
-        ? "Scan & fix automatically" : "Review profile for automatic fixes") : action;
-    });
+    };
+    const action = candidate.openscap ? "Scan with recommended profile" : "Review recommended profile";
+    const scanButton = this.cardButton(card, action, () => proceed(false), true);
     card.controls.append(scanButton);
-    this.setCardPrimary(card, scanButton);
+    let automatic;
+    if (role) {
+      const notice = this.fixes.roleNotice(role);
+      notice.firstElementChild.append(this.node("p", "", ComplianceFixLibrary.scanNotice));
+      card.summary.append(notice);
+      automatic = this.fixes.automaticButton(card, notice, () => proceed(true));
+      card.controls.append(automatic);
+    }
+    this.setCardPrimary(card, automatic, scanButton);
     card.moveToLatest();
   }
 

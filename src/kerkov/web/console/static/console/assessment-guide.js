@@ -82,7 +82,7 @@ class AssessmentGuide {
     const c = this.compliance;
     const choose = !c.host() || (c.hosts().length > 1 && c.chosenHostIdentity !== c.selectedIdentity);
     const profile = c.el("compliance-profile-name").textContent;
-    const automatic = c.fixes.scanOption?.input.checked;
+    const availableRole = c.fixes.scanRole();
     const scan = c.form.querySelector('[data-compliance-action="assess"]');
     if (choose) {
       card.target.textContent = profile;
@@ -90,10 +90,8 @@ class AssessmentGuide {
     } else {
       c.setCardTarget(card, { host: c.host().entry.value, port: c.field("port").value }, profile);
     }
-    if (automatic || scan.hidden || c.ansibleBlocked() || c.projects.preparation) {
-      card.status.textContent = automatic
-        ? "Automatic fixes are on. Review the setup before starting a run that can change the host."
-        : c.el("compliance-settings-status").textContent || "Review the profile settings before starting.";
+    if (scan.hidden || c.ansibleBlocked() || c.projects.preparation) {
+      card.status.textContent = c.el("compliance-settings-status").textContent || "Review the profile settings before starting.";
       return;
     }
     const needsReview = !choose && (!c.hasProfileSettings() || ((c.accessDirty || c.sshReview) && !c.hasSshAccess()));
@@ -102,14 +100,15 @@ class AssessmentGuide {
       : c.baselineId === "auto" ? "Check the host platform to find a matching profile."
       : "This assessment checks the host without applying fixes.";
     const settings = () => JSON.stringify([
-      c.selectedIdentity, c.chosenHostIdentity, c.baselineId, c.projects.sequence,
+      c.selectedIdentity, c.chosenHostIdentity, c.baselineId, c.projects.sequence, c.projects.ready?.commit,
       c.el("compliance-auto-goal").value, c.field("sudo").checked, c.field("inputs_file").value,
       ...c.assessmentFields().map(name => c.field(name).value),
     ]);
     const offered = settings();
     const label = choose ? "Choose host" : c.baselineId === "auto" ? "Find matching profile" : "Start assessment";
-    const start = this.startButton(card, label, () => {
-      if (scan.disabled || scan.hidden || c.fixes.scanOption?.input.checked || offered !== settings()) {
+    const launch = role => {
+      if (this.card !== card || c.readiness.blockers.length || c.workflowId || c.pendingAssessment || c.assessmentCard) return;
+      if (scan.disabled || scan.hidden || offered !== settings() || (role && role !== c.fixes.scanRole())) {
         this.render();
         card.status.prepend("The setup changed. Review it again. ");
         return;
@@ -117,8 +116,17 @@ class AssessmentGuide {
       this.card = null;
       c.assessmentCard = card;
       card.controls.replaceChildren();
-      c.scanHost();
-    });
+      c.scanHost(role);
+    };
+    const start = this.startButton(card, label, () => launch(null));
+    if (!choose && !needsReview && availableRole) {
+      card.status.textContent = "Choose Start assessment for a scan only. " + ComplianceFixLibrary.scanNotice;
+      const notice = c.fixes.roleNotice(availableRole);
+      card.summary.append(notice);
+      const automatic = c.fixes.automaticButton(card, notice, () => launch(availableRole));
+      card.controls.append(automatic);
+      return automatic;
+    }
     return needsReview ? null : start;
   }
 

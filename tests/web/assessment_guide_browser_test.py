@@ -202,25 +202,29 @@ def test_guide_waits_for_inventory_and_closes_on_disconnect(dashboard: Page):
     assert not sent(page, "compliance.run")
 
 
-def test_chat_never_implicitly_continues_with_automatic_fixes(dashboard: Page):
+@pytest.mark.parametrize("automatic", [False, True])
+def test_chat_keeps_assessment_separate_from_automatic_fixes(
+    dashboard: Page, automatic
+):
     page = dashboard
     _open(page, cached=True, configure=False)
     _reply(page, "compliance.project.cached", url=URL, project=_ready())
-    page.get_by_role("checkbox", name="Automatic fixes", exact=True).check()
     page.locator("#conversation-tab").click()
     card = _guide(page)
-    expect(card).to_contain_text("without applying fixes")
-    page.locator("#compliance-tab").click()
-    option = page.get_by_role("checkbox", name="Automatic fixes", exact=True)
-    expect(option).not_to_be_checked()
-    option.check()
-    page.locator("#conversation-tab").click()
-    card.get_by_role("button", name="Start assessment").click()
-    expect(card).to_contain_text("Automatic fixes are on")
-    expect(card.get_by_role("button", name="Start assessment")).to_have_count(0)
-    card.get_by_role("button", name="Review setup").click()
-    expect(page.get_by_role("button", name="Scan & fix automatically")).to_be_visible()
+    expect(card.locator("button.inventory-primary:visible")).to_have_text(
+        "Automatic fixes"
+    )
+    expect(card).to_contain_text("interrupt access")
+    expect(card.get_by_role("checkbox")).to_have_count(0)
     assert not sent(page, "compliance.run")
+    label = "Automatic fixes" if automatic else "Start assessment"
+    card.get_by_role("button", name=label, exact=True).click()
+    request = last_request(page, "compliance.run")
+    assert request["workflow_request"]["action"] == "assess"
+    if automatic:
+        expect(card).to_contain_text("Automatic fixes enabled")
+    else:
+        expect(card).not_to_contain_text("Automatic fixes enabled")
 
 
 def test_guide_reports_execution_blockers_without_starting(dashboard: Page):

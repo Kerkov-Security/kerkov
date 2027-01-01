@@ -692,10 +692,10 @@ profile screen is needed.
 
 In **Conversation**, type **run compliance** or `/assess`. Check the host,
 port and profile on the card, then choose **Start assessment**. **Review
-setup** opens the profile and connection settings. Sending a chat command
-clears any earlier **Automatic fixes** selection. If you turn that option
-on afterwards, review the choice in Compliance before starting. Asking for
-an assessment in chat never approves a tool or applies a fix.
+setup** opens the profile and connection settings. For a prepared profile
+with a paired role, **Automatic fixes** is a separate action. Read the
+whole-role warning before choosing it. Asking for an assessment in chat
+never approves a tool or applies a fix.
 
 To repeat a scan, type **restart compliance** or `/assess restart`. Pick a
 saved assessment and choose **Restart assessment**. You can also use
@@ -797,13 +797,12 @@ tasks do not support it.
    failures and inconclusive results. If verification is interrupted, check
    the host before retrying.
 
-To run the sequence from an existing result, select **Automatically apply
-the whole role** and choose **Preview & apply whole role**. Selecting a
-profile brings its assessment panel into view. For a prepared community
-profile, check the SSH username, host and port in that panel.
-Select **Automatic fixes** beside **Scan host**, read the
-whole-role warning and profile guidance, then choose **Scan & fix automatically**.
-This choice applies to one run and resets if you edit the SSH connection. The current approval
+To start the sequence from a prepared community profile, check the SSH
+username, host and port and read the whole-role warning. Choose **Automatic
+fixes** to scan and continue to preview, apply and verification when checks
+fail. **Scan host** stops after assessment. On a failed result, choose
+**Automatic fixes** to continue or **Preview whole role** to stop for review
+before applying. Each choice applies to one run. The current approval
 mode still governs each tool call. Stopping, disconnecting or a failed
 preview cancels automatic continuation. Reopening a result never starts work.
 The console reassesses the host before preview and apply. If no checks fail
@@ -870,8 +869,8 @@ recorded access to read the host's Linux release under the current approval
 mode. Conversation shows the detected platform and recommended profile.
 For eligible community profiles, **Automatic fixes** lets you continue
 in Conversation. If the profile is new, review the commit and dependencies
-before choosing **Download, scan & fix automatically**. Leave the option off
-for a recommendation only. Choose **Review recommended profile** to return to
+before choosing **Download, scan & fix automatically**.
+Choose **Review recommended profile** to return to
 Compliance, prepare the profile if needed, then choose **Scan host**.
 For an OpenSCAP recommendation,
 choose **Scan with recommended profile**. If the catalog lacks
