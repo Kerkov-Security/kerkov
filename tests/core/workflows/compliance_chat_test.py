@@ -85,9 +85,9 @@ def test_draft_separates_excluded_checks_without_copying_raw_labels():
     record = _create_mock_record(
         status="attention",
         before={
-            "control_count": 777,
+            "control_count": 782,
             "counts": dict(
-                passed=10, failed=18, error=0, skipped=749, waived=0, no_tests=0
+                passed=10, failed=18, error=0, skipped=749, waived=0, no_tests=5
             ),
             "xccdf_counts": {"notapplicable": 58, "notselected": 691, "private": 7},
         },
@@ -97,6 +97,7 @@ def test_draft_separates_excluded_checks_without_copying_raw_labels():
     assert (
         draft and "58 not applicable" in draft and "691 outside this profile" in draft
     )
+    assert "5 without tests" in draft
     assert "749 skipped" not in draft and "private" not in draft
 
 

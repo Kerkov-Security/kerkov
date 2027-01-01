@@ -84,6 +84,13 @@ def test_openscap_summary_excludes_unselected_rules_from_the_pass_rate():
     assert control_summary(record) == "10 passed · 18 failed"
 
 
+def test_run_view_labels_untested_controls_without_rewriting_the_report():
+    record = _create_mock_projection()
+    record["after"]["counts"]["no_tests"] = 3
+    assert "3 without tests" in _render(run_view(record))
+    assert record["after"]["counts"]["no_tests"] == 3
+
+
 def test_run_view_shows_outcome_stages_controls_and_evidence():
     text = _render(run_view(_create_mock_projection()))
     assert "Baseline verified · 192.0.2.1 · Linux SSH baseline" in text

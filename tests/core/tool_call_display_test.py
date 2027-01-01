@@ -237,6 +237,15 @@ class GroupLabelTest(unittest.TestCase):
             ["0.0s", "9.9s", "10s", "59s", "1m 0s", "2m 5s"],
         )
 
+    def test_untested_compliance_checks_have_a_readable_label(self):
+        counts = {"passed": 4, "no_tests": 2}
+        for tool in ("compliance_scan", "compliance_report"):
+            self.assertEqual(
+                result_note(tool, {"counts": counts}),
+                "4 passed · 2 without tests",
+            )
+        self.assertEqual(counts, {"passed": 4, "no_tests": 2})
+
     def test_summary_splits_only_matching_openscap_exclusions(self):
         metadata = {
             "counts": {"passed": 10, "failed": 18, "skipped": 749},

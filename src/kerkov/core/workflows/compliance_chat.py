@@ -162,10 +162,7 @@ def assessment_question(record: dict[str, Any]) -> str | None:
                 "xccdf_counts": _current_report(record).get("xccdf_counts"),
             }
         )
-        labels = {
-            "no_tests": "without tests",
-            "error": "error" if counts["error"] == 1 else "errors",
-        }
+        labels = {"error": "error" if counts["error"] == 1 else "errors"}
         lines.append(
             " · ".join(
                 f"{count} {labels.get(key, key)}"
