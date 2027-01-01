@@ -856,6 +856,13 @@ as root or with noninteractive sudo. If checks fail, choose how to proceed.
 - **Choose individual fixes** opens the list so you can choose a different
   set and review it before applying.
 
+For example, installing auditd can activate six audit checks. When all the
+selected fixes pass and the only new failures were previously inapplicable,
+you may see **Fix 6 newly applicable checks**. The number counts only eligible
+fixes. Choose it to start a separate preview, Apply and verification using
+the rescan. The first pass never starts a second pass on its own. If a
+previously passing check fails, review the results before trying more fixes.
+
 For **RHEL 9 STIG**, use the [whole-role workflow](#preview-and-apply-community-roles).
 
 The first preview lists eligible failed checks. **Previous assessments** shows

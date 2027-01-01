@@ -6,7 +6,7 @@ import hashlib
 import json
 from html import escape
 from pathlib import Path
-from typing import Any, Literal, Mapping
+from typing import Any, Literal, Mapping, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -226,9 +226,14 @@ def _new_failures(
     ]
 
 
+class ScapVerification(NamedTuple):
+    lines: list[str]
+    followup: list[str]
+
+
 def scap_verification_summary(
     workspace: Path, record: dict[str, Any], evidence: ReviewEvidence
-) -> list[str]:
+) -> ScapVerification:
     """Compare complete reports before limiting the examples shown in the run."""
     if not _comparable_apply(record) or record["before"].get("engine") != "openscap":
         raise ValueError("Verification requires the same host and profile")
@@ -271,12 +276,28 @@ def scap_verification_summary(
             lines.append(f"Plus {len(rows) - 3} more in the full results.")
         return lines
 
-    return [
+    lines = [
         f"Selected checks · {passed} passed, {failed} still failed, {unconfirmed} unconfirmed.",
         *examples(reviewed),
         new_status,
         *examples(new),
     ]
+    eligible = set(record["plan"]["scap_fixes"].get("automatic_candidates", []))
+    remaining = {
+        c["control_id"] for c in controls if c.get("after_xccdf_result") == "fail"
+    } & eligible
+    newly_applicable = {
+        c["control_id"] for c in new if c.get("before_xccdf_result") == "notapplicable"
+    }
+    if (
+        selected
+        and passed == len(selected)
+        and not reports["after"]["counts"]["error"]
+        and len(new) == len(newly_applicable)
+        and remaining <= newly_applicable
+    ):
+        return ScapVerification(lines, sorted(remaining))
+    return ScapVerification(lines, [])
 
 
 def browse_controls(

@@ -6,6 +6,7 @@ from rich.console import Group, RenderableType
 from rich.table import Table
 from rich.text import Text
 
+from kerkov.core.compliance.outcomes import display_counts
 from kerkov.core.process.ansi_strip import strip_ansi
 
 # Mirrors the browser panel's titles and stage sequence (host-compliance.js) so
@@ -75,7 +76,10 @@ def control_summary(record: Dict[str, Any]) -> str:
     report = record.get("after") or record.get("before")
     if not report or not report.get("control_count"):
         return "—"
-    return f"{report['counts'].get('passed', 0)}/{report['control_count']} passed"
+    counts = display_counts(report)
+    if report.get("xccdf_counts"):
+        return f"{counts.get('passed', 0)} passed · {counts.get('failed', 0)} failed"
+    return f"{counts.get('passed', 0)}/{report['control_count']} passed"
 
 
 def runs_table(records: List[Dict[str, Any]]) -> Table:
@@ -229,7 +233,7 @@ def run_view(record: Dict[str, Any], *, compact: bool = False) -> RenderableType
             Text(
                 " · ".join(
                     f"{count} {name.replace('_', ' ')}"
-                    for name, count in report["counts"].items()
+                    for name, count in display_counts(report).items()
                 )
             )
         )

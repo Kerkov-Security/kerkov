@@ -187,6 +187,20 @@ def _restartable(record: Dict[str, Any]) -> bool:
     return record["request"]["action"] == "assess" and _has_snapshot(record)
 
 
+def _automatic_source(record: Dict[str, Any]) -> bool:
+    if record["status"] != "attention" or record.get("persistence_error"):
+        return False
+    if _restartable(record):
+        return True
+    return bool(
+        record["request"]["action"] == "apply"
+        and record.get("after")
+        and isinstance(record.get("scap_followup"), list)
+        and record.get("scap_followup")
+        and _can_preview_scap(record)
+    )
+
+
 async def restart_request(cli: "KerkovCLI", token: Optional[str]) -> WorkflowRequest:
     """Pick an assessment in this engagement and reuse only its scan settings."""
     workspace = engagement_workspace()
@@ -234,14 +248,14 @@ async def _supports_action(
             and (not request.get("community_fix_id") or _reviewed_role(record))
         )
     if action == "fix":
-        if record["status"] != "attention" or not _restartable(record):
+        if not _automatic_source(record):
             return False
     elif action == "preview" and _after_prerequisites(record):
         return True
     return bool(_can_preview_scap(record) or await _assessment_role(cli, record))
 
 
-def _run_option(record: Dict[str, Any]) -> str:
+def _run_option(record: Dict[str, Any], *, automatic: bool = False) -> str:
     request = record["request"]
     endpoint = scan_endpoint(request, include_default=True)
     stamp = record["created_at"][:19].replace("T", " ")
@@ -250,7 +264,11 @@ def _run_option(record: Dict[str, Any]) -> str:
         request["action"]
     ]
     selection = request.get("scap_rule_ids") or []
-    if selection:
+    if automatic and request["action"] == "apply":
+        count = len(record["scap_followup"])
+        noun = "fix" if count == 1 else "fixes"
+        action = f"Rescan ({count} new automatic {noun})"
+    elif selection:
         action += f" ({len(selection)} selected)"
     elif request.get("community_fix_id"):
         action += " (whole role)"
@@ -270,9 +288,19 @@ async def _pick_run(
     """Select saved evidence without using a host as authority to run a plan."""
     store = WorkflowStore(workspace)
     records = await asyncio.to_thread(store.list)
+    superseded = {
+        row["request"].get("scap_fixes_of")
+        for row in records
+        if action == "fix"
+        and row["request"]["action"] == "apply"
+        and row["status"] in {"attention", "verified"}
+        and row.get("after")
+    }
     choices = {}
     options = []
     for record in records:
+        if record["id"] in superseded:
+            continue
         request = record["request"]
         if host is not None and host.casefold() not in {
             request["scan"]["host"].casefold(),
@@ -282,7 +310,7 @@ async def _pick_run(
         if not await _supports_action(cli, action, record):
             continue
         choices[record["id"]] = record
-        options.append((record["id"], _run_option(record)))
+        options.append((record["id"], _run_option(record, automatic=action == "fix")))
     if not options:
         if action == "apply":
             raise ValueError("No matching preview is ready. Preview fixes first.")
@@ -866,7 +894,7 @@ async def _preview_saved(
     automatic: bool = False,
 ) -> Optional[WorkflowRequest]:
     record = await _saved_run(cli, "fix" if automatic else "preview", token)
-    if automatic and (record["status"] != "attention" or not _restartable(record)):
+    if automatic and not _automatic_source(record):
         raise ValueError(
             "Automatic fixes require a completed assessment with failed checks. Run /assess first."
         )
@@ -1073,17 +1101,14 @@ async def _show_run(
         command = f"/workflow compliance reassess {endpoint}"
     else:
         return
-    if (
-        action == "assess"
-        and status == "attention"
-        and (role or _can_preview_scap(record))
-    ):
-        cli.console.print(
-            _next_command(
-                "Automatic fixes · choose a host, preview, apply and verify",
-                "/assess fix",
+    if _automatic_source(record) and (role or _can_preview_scap(record)):
+        message = "Automatic fixes · choose a host, preview, apply and verify"
+        if action == "apply":
+            count = len(record["scap_followup"])
+            message = f"Automatic fixes · {count} newly applicable check" + (
+                "s" if count != 1 else ""
             )
-        )
+        cli.console.print(_next_command(message, "/assess fix"))
     cli.console.print(_next_command(label, command))
 
 

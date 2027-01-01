@@ -333,6 +333,10 @@ def plan_scap_fixes(
     }
     if not failed:
         raise ValueError("The saved OpenSCAP assessment has no failed checks")
+    candidates = {
+        rule_id for name, rule_id in tagged.items() if name in _AUTOMATIC_RULES
+    }
+    inspect_rules = candidates | failed.keys()
     try:
         source = yaml.safe_load(pinned_playbook)
     except yaml.YAMLError as exc:
@@ -365,13 +369,23 @@ def plan_scap_fixes(
                 )
             shared_facts.append((index, task))
             continue
-        for rule_id in rule_ids & failed.keys():
+        for rule_id in rule_ids & inspect_rules:
             groups[rule_id].append((index, task))
             if len(rule_ids) != 1:
                 reasons[rule_id] = "This task is shared with another rule."
             elif reason := _review_reason(task, rule_modules[rule_id]):
                 reasons[rule_id] = reason
 
+    # Verification can make previously inapplicable checks fail. Only offer
+    # another pass if the same pinned play has eligible tasks for those checks.
+    eligible = {
+        rule_id
+        for rule_id in candidates
+        if groups[rule_id]
+        and rule_id not in reasons
+        and not _access_risk(rule_id.removeprefix(_RULE_PREFIX), ssh_user, uses_sudo)
+        and all(_AUTOMATIC_TAGS.issubset(task["tags"]) for _, task in groups[rule_id])
+    }
     available = []
     manual = []
     install_loader = os_id in {"almalinux", "rocky"} and os_major == 10
@@ -414,11 +428,7 @@ def plan_scap_fixes(
                 {
                     "id": rule_id,
                     "title": title,
-                    "automatic": rule_id.removeprefix(_RULE_PREFIX) in _AUTOMATIC_RULES
-                    and all(
-                        _AUTOMATIC_TAGS.issubset(task["tags"])
-                        for _, task in groups[rule_id]
-                    ),
+                    "automatic": rule_id in eligible,
                     "tasks": task_names,
                 }
             )
@@ -465,6 +475,7 @@ def plan_scap_fixes(
         "modules": modules,
         "available": available,
         "automatic": automatic,
+        "automatic_candidates": sorted(eligible),
         "manual": manual,
         "selected": sorted(selection),
         "task_count": len(tasks),

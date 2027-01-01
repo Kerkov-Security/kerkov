@@ -139,6 +139,8 @@ def test_sort_profiles_by_os_keeps_filters_and_numeric_release_order(
         "saved",
         "no eligible",
         "manual only",
+        "followup",
+        "failed apply",
         "stop",
         "denied",
         "persistence",
@@ -176,14 +178,18 @@ def test_automatic_scap_continues_only_the_requested_preview(
         status="attention",
         request=last_request(page, "compliance.run")["workflow_request"],
         before={
-            "counts": {"passed": 1, "failed": 2},
+            "counts": {"passed": 1, "failed": 2, "skipped": 749},
             "engine": "openscap",
             "evidence_status": "scanned",
             "report_sha256": "d" * 64,
-            "xccdf_counts": {"fail": 2},
+            "xccdf_counts": {"fail": 2, "notapplicable": 58, "notselected": 691},
         },
     )
     finish(record)
+    counts = page.locator(".compliance-chat-counts").last
+    expect(counts).to_contain_text("58 not applicable")
+    expect(counts).to_contain_text("691 outside this profile")
+    expect(counts).not_to_contain_text("749 skipped")
     if scenario == "saved":
         page.get_by_role("button", name="Review checks").click()
         expect(page.locator("#compliance-result-automatic")).to_be_visible()
@@ -258,7 +264,7 @@ def test_automatic_scap_continues_only_the_requested_preview(
     finish(preview, stopped=scenario == "stop")
     if scenario in {"manual only", "no eligible"}:
         expect(page.get_by_text("All available fixes are included.")).to_have_count(0)
-    if scenario not in ("run", "saved"):
+    if scenario not in ("run", "saved", "followup", "failed apply"):
         assert len(sent(page, "compliance.run")) == 3
         return
     assert len(sent(page, "compliance.run")) == 4
@@ -272,12 +278,47 @@ def test_automatic_scap_continues_only_the_requested_preview(
             **preview,
             "id": "c" * 32,
             "request": apply,
-            "status": "attention",
-            "after": {"counts": {"passed": 2, "failed": 1, "error": 0}},
+            "status": "failed" if scenario == "failed apply" else "attention",
+            "remediation": {
+                "success": scenario != "failed apply",
+                "log_artifact": "/workspace/artifacts/ansible.log",
+            },
+            "after": {
+                **record["before"],
+                "report_sha256": "f" * 64,
+                "counts": {"passed": 2, "failed": 1, "error": 0},
+            },
+            "scap_followup": ["watch", "audit"] if scenario == "followup" else [],
         }
     )
     expect(page.get_by_role("button", name="View remediation results")).to_be_visible()
     assert len(sent(page, "compliance.run")) == 4
+    if scenario == "failed apply":
+        card = page.get_by_role("article", name="Compliance remediation").last
+        expect(card.locator("button.inventory-primary:visible")).to_have_text(
+            "View Ansible log"
+        )
+        expect(card).to_contain_text("Some changes may have taken effect")
+        expect(card).to_contain_text("Follow-up assessment found 2 passed")
+        card.get_by_role("button", name="View remediation results").click()
+        metrics = page.locator("#compliance-metrics")
+        expect(metrics).to_be_visible()
+        expect(metrics.locator(".compliance-metric-passed strong")).to_have_text("2")
+        expect(metrics.locator(".compliance-metric-failed strong")).to_have_text("1")
+        assert len(sent(page, "compliance.run")) == 4
+        return
+    followup = page.get_by_role("button", name="Fix 2 newly applicable checks")
+    if scenario != "followup":
+        expect(followup).to_have_count(0)
+        return
+    expect(followup).to_have_class(re.compile("inventory-primary"))
+    expect(followup).to_have_accessible_description(re.compile("Tool approvals"))
+    followup.click()
+    again = last_request(page, "compliance.run")["workflow_request"]
+    assert again["action"] == "preview" and again["scap_selection"] == "automatic"
+    assert again["scap_fixes_of"] == "c" * 32
+    assert not again["scap_rule_ids"] and not again["preview_id"]
+    assert again["scan"] == record["request"]["scan"]
 
 
 def _ready(**updates):

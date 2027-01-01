@@ -6,6 +6,7 @@ import json
 import re
 from typing import Any
 
+from kerkov.core.compliance.outcomes import display_counts
 from kerkov.models.basic_models import Message
 
 BLOCKERS = {
@@ -152,7 +153,17 @@ def assessment_question(record: dict[str, Any]) -> str | None:
             if name in facts:
                 lines.append(facts[name])
     if "control_outcomes" in facts:
-        counts = facts["control_outcomes"]
+        report = (
+            record.get("after")
+            if record["request"].get("assessment_of")
+            else record["before"]
+        )
+        counts = display_counts(
+            {
+                "counts": facts["control_outcomes"],
+                "xccdf_counts": report.get("xccdf_counts"),
+            }
+        )
         labels = {
             "no_tests": "without tests",
             "error": "error" if counts["error"] == 1 else "errors",

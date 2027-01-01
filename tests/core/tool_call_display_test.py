@@ -237,6 +237,23 @@ class GroupLabelTest(unittest.TestCase):
             ["0.0s", "9.9s", "10s", "59s", "1m 0s", "2m 5s"],
         )
 
+    def test_summary_splits_only_matching_openscap_exclusions(self):
+        metadata = {
+            "counts": {"passed": 10, "failed": 18, "skipped": 749},
+            "xccdf_counts": {"notapplicable": 58, "notselected": 691},
+        }
+        self.assertEqual(
+            result_note("compliance_scan", metadata),
+            "10 passed · 18 failed · 58 not applicable · 691 outside this profile",
+        )
+        self.assertEqual(metadata["counts"]["skipped"], 749)
+        for invalid in [692, -1, "691", None]:
+            metadata["xccdf_counts"]["notselected"] = invalid
+            self.assertEqual(
+                result_note("compliance_scan", metadata),
+                "10 passed · 18 failed · 749 skipped",
+            )
+
     def test_findings_host_changes_and_agents_never_fold(self):
         for name in (
             "vulnerability_scan",

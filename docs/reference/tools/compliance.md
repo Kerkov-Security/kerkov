@@ -101,6 +101,12 @@ Choose by host, port, benchmark and scan time. To narrow the choices,
 enter `/assess fix 192.0.2.1:2222` or type part of an address or benchmark
 in the picker. You still choose the assessment, even if only one matches.
 
+After OpenSCAP verifies a change, `/assess fix` removes that source scan
+from the picker. If verification finds eligible newly applicable failures,
+choose **Rescan** in the same picker to run a separate pass. Each new pass
+uses the verified report and requires the usual tool approvals. Use
+`/assess review` to see either result.
+
 Use `/assess restart` to repeat a scan. In any interactive interface you
 can also type **run compliance** or **restart compliance** on its own
 to open the same guided flow. Questions and requests with additional
@@ -907,7 +913,9 @@ a mail server as a side effect. The preview lists the packages. If installing
 audit tools creates a new `/etc/audit/rules.d/audit.rules`, Apply restricts
 group and other access to that file. Installation can make more audit checks
 applicable. Review these separately from previously passing checks that failed
-verification. Run a new assessment to preview additional fixes.
+verification. If all the selected checks passed and the only new failures
+were previously inapplicable, Kerkov can offer another pass for eligible
+checks. A changed selection or a report with check errors stops this shortcut.
 
 The controller downloads the pinned [SCAP Security Guide
 release](https://github.com/ComplianceAsCode/content/releases/tag/v0.1.82)

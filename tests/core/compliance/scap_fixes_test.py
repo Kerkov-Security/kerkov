@@ -290,6 +290,23 @@ def test_audit_rules_loader_only_for_selected_watches(tmp_path, os_id, major, lo
     assert individual["available"][-1]["tasks"] == [rules[2]]
 
 
+def test_future_watch_is_excluded_from_current_plan(tmp_path):
+    rules = [
+        "package_audit_installed",
+        "audit_rules_login_events_lastlog",
+        "sshd_disable_root_login",
+    ]
+    params, _ = _audit_tasks(tmp_path, "debian", 12, rules)
+    for c in params["evidence"].load.return_value[0]["controls"][1:]:
+        c["xccdf_result"] = "notapplicable"
+    plan = plan_scap_fixes(**params, selected=None, automatic=True)
+    prefix = "xccdf_org.ssgproject.content_rule_"
+    assert set(plan["automatic_candidates"]) == {prefix + r for r in rules[:2]}
+    assert plan["selected"] == [prefix + rules[0]]
+    assert [r["id"] for r in plan["available"]] == plan["selected"]
+    assert rules[1] not in params["destination"].read_text()
+
+
 @pytest.mark.parametrize("os_id", ["almalinux", "rocky"])
 def test_service_prerequisite_only_for_selected_restarts(tmp_path, os_id):
     rules = [
