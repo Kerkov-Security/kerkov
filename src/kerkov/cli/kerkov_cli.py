@@ -196,6 +196,7 @@ class KerkovCLI(ProviderSetupExtension):
         self.mode_manager = self.state.mode_manager
         self.verbosity_manager = self.state.verbosity_manager
         self.approval_mode_manager = self.state.approval_mode_manager
+        self.startup_approval_mode: Optional[ApprovalMode] = None
         self.continuation_manager = self.state.continuation_manager
         self.reasoning_effort_manager = self.state.reasoning_effort_manager
         self.console = self._create_console()
@@ -1058,12 +1059,41 @@ Type `/help` for commands · `/q` to exit
             verbosity,
         )
 
+    def set_startup_approval(self, value: str) -> None:
+        """Keep an explicit launch flag separate from configuration defaults."""
+        self.startup_approval_mode = self.approval_mode_manager.set(ApprovalMode(value))
+
+    def announce_startup_resume(
+        self, engagement_id: str, engagement: Engangement, *, one_shot: bool = False
+    ) -> None:
+        """Distinguish the effective terminal setting from the saved one."""
+        self.console.print(
+            f"[green]✓[/green] Resumed engagement [cyan]{escape(engagement_id)}[/cyan] "
+            f"({len(engagement.messages)} messages)"
+        )
+        saved = engagement.metadata.approval_mode
+        current = self.approval_mode_manager.current.value
+        if one_shot:
+            return
+        if current != saved:
+            self.console.print(
+                f"[yellow]Using {current} approvals for this run. "
+                f"The saved approval mode is {escape(saved)}. "
+                f"Use /approval {current} to save this change.[/yellow]"
+            )
+        elif current == ApprovalMode.YOLO and self.startup_approval_mode is None:
+            self.console.print(
+                "[bold red]This conversation uses saved YOLO mode. "
+                "Tool approvals are disabled.[/bold red]"
+            )
+
     async def restore_engagement(
         self,
         engagement_id: str,
         *,
         clear_session_rules: bool = False,
         one_shot: bool = False,
+        approval_override: Optional[ApprovalMode] = None,
     ) -> Optional[Engangement]:
         """Restore CLI state from a saved engagement.
 
@@ -1075,7 +1105,8 @@ Type `/help` for commands · `/q` to exit
         not fit the current model's context window; the current conversation,
         including the store it writes to, is then unchanged. Set
         clear_session_rules=True for mid-session resumes (e.g. /resume) to drop
-        approval rules from the prior session.
+        approval rules from the prior session. Only terminal startup supplies
+        approval_override. The saved mode must still be valid.
         """
         snapshot = await asyncio.to_thread(
             read_saved_snapshot, self.engagement_store, engagement_id
@@ -1123,7 +1154,7 @@ Type `/help` for commands · `/q` to exit
         self.mode_manager.switch_mode(mode_type=mode_type)
 
         self.verbosity_manager.set(verbosity)
-        self.approval_mode_manager.set(approval_mode)
+        self.approval_mode_manager.set(approval_override or approval_mode)
 
         self.conversation_history = engagement.messages
 
