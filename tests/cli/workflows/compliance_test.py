@@ -334,9 +334,9 @@ def test_collect_refuses_inventory_groups_and_needs_a_recorded_host():
     )
     with pytest.raises(ValueError, match="single host alias"):
         asyncio.run(collect_request(cli, "preview"))
-    with pytest.raises(ValueError, match="/asset add"):
+    with pytest.raises(ValueError, match="/asset add ip.* /asset add domain.* /assess"):
         asyncio.run(collect_request(_create_mock_cli(ledger=False), "assess"))
-    with pytest.raises(ValueError, match="No ip or domain asset"):
+    with pytest.raises(ValueError, match="No IP or domain asset.* /asset add ip"):
         asyncio.run(collect_request(_create_mock_cli(rows=[]), "assess"))
 
 
@@ -573,7 +573,7 @@ def test_manual_only_scan_keeps_review_and_hides_automatic_fixes(tmp_path):
     record["before"]["has_automatic_candidates"] = False
     WorkflowStore(tmp_path).save(record)
     cli = _create_mock_cli(choices=[record["id"]])
-    with pytest.raises(ValueError, match="No matching assessment"):
+    with pytest.raises(ValueError, match="No matching assessment.* /assess review"):
         _handle(cli, "fix", tmp_path)
     cli.input_manager.choose.assert_not_awaited()
     _assess(cli, "/assess review", tmp_path).assert_not_awaited()
