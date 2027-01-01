@@ -20,6 +20,7 @@ from kerkov.core.compliance.scap_releases import (
 )
 
 _PRESET = scap_catalog.scap_preset("cui-rhel10-ssg-latest")
+_OTHER = scap_catalog.scap_preset("cui-rhel9-ssg-latest")
 _BOOK = b"""- name: Example benchmark
   hosts: all
   vars: {}
@@ -41,7 +42,15 @@ def _create_mock_release(version="0.1.83", *, book=_BOOK, profile=None):
             f"{name}/{_PRESET.filename}",
             stream.replace(b"Server baseline", version.encode()),
         )
-        bundle.writestr(f"{name}/ansible/{_PRESET.playbook}", book)
+        if book is not None:
+            bundle.writestr(f"{name}/ansible/{_PRESET.playbook}", book)
+        bundle.writestr(
+            f"{name}/{_OTHER.filename}",
+            stream.replace(
+                (profile or _PRESET.profile_id).encode(), _OTHER.profile_id.encode()
+            ),
+        )
+        bundle.writestr(f"{name}/ansible/{_OTHER.playbook}", _BOOK)
     archive = buffer.getvalue()
     checksum = f"{hashlib.sha512(archive).hexdigest()}  {name}.zip\n".encode()
     assets = []
@@ -62,15 +71,25 @@ def _create_mock_release(version="0.1.83", *, book=_BOOK, profile=None):
     )
 
 
+class _DroppedBody(httpx.AsyncByteStream):
+    async def __aiter__(self):
+        yield b"partial"
+        raise httpx.RemoteProtocolError("peer closed connection mid-body")
+
+
 @pytest.fixture
 def github(monkeypatch):
-    state = SimpleNamespace(release=_create_mock_release(), fail=None, requests=[])
+    state = SimpleNamespace(
+        release=_create_mock_release(), fail=None, drop=None, requests=[]
+    )
 
     async def download(request):
         url = str(request.url)
         state.requests.append(url)
         if state.fail and url.endswith(state.fail):
             raise httpx.ConnectError("offline")
+        if state.drop and url.endswith(state.drop):
+            return httpx.Response(200, stream=_DroppedBody())
         if url.startswith(scap_releases._API + "/"):
             return httpx.Response(200, json=state.release.data)
         if url.endswith(".sha512"):
@@ -87,8 +106,8 @@ def github(monkeypatch):
     return state
 
 
-def _resolve(root, saved=None):
-    return asyncio.run(scap_catalog.resolve_scap_release(root, _PRESET, saved))
+def _resolve(root, saved=None, *, preset=_PRESET):
+    return asyncio.run(scap_catalog.resolve_scap_release(root, preset, saved))
 
 
 def _expire(root):
@@ -190,6 +209,81 @@ def test_unavailable_update_uses_verified_cache_and_retries(tmp_path, github, fa
     assert _resolve(tmp_path)[0].upstream.version == "0.1.84"
 
 
+@pytest.mark.parametrize("suffix", [".sha512", ".zip"])
+def test_interrupted_response_reuses_verified_cache_and_cleans_up(
+    tmp_path, github, suffix
+):
+    old, _ = _resolve(tmp_path)
+    _expire(tmp_path)
+    github.release = _create_mock_release("0.1.84")
+    github.drop = suffix
+    assert _resolve(tmp_path) == (old, True)
+    assert github.requests[-1].endswith(suffix)
+    assert current_release(tmp_path) == old.upstream
+    directory = release_cache(tmp_path)
+    assert not list(directory.glob(".download-*"))
+    assert not (directory / "v0.1.84.json").exists()
+    github.drop = None
+    latest, offline = _resolve(tmp_path)
+    assert latest.upstream.version == "0.1.84" and not offline
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"book": None},
+        {"profile": "xccdf_example_profile_wrong"},
+        {"book": b"[]"},
+        {"book": _BOOK + b"    tags: [[rule]]\n"},
+        {"book": _BOOK + b"    block: [no]\n"},
+        {"book": _BOOK.replace(b"vars: {}", b"vars: {ansible_connection: local}")},
+    ],
+)
+def test_incompatible_profile_uses_its_own_verified_release(tmp_path, github, change):
+    old, _ = _resolve(tmp_path)
+    _expire(tmp_path)
+    github.release = _create_mock_release("0.1.84", **change)
+    assert _resolve(tmp_path) == (old, True)
+    assert current_release(tmp_path) == old.upstream
+    other, offline = _resolve(tmp_path, preset=_OTHER)
+    assert other.upstream.version == "0.1.84" and not offline
+    github.requests.clear()
+    assert _resolve(tmp_path) == (old, True)
+    assert current_release(tmp_path) == other.upstream
+    assert current_release(tmp_path, _PRESET.id) == old.upstream
+    assert current_release(tmp_path, _OTHER.id) == other.upstream
+    review = CommunityFixStore(tmp_path).review(_PRESET.fix_id)
+    assert review["version"] == "0.1.83"
+    assert _resolve(tmp_path, old.source()) == (old, False)
+    with pytest.raises(ValueError):
+        _resolve(tmp_path, other.source())
+    assert not github.requests
+    _expire(tmp_path)
+    github.release = _create_mock_release("0.1.85")
+    restored, offline = _resolve(tmp_path)
+    assert restored.upstream.version == "0.1.85" and not offline
+    assert _resolve(tmp_path, old.source()) == (old, False)
+    assert current_release(tmp_path, _PRESET.id) == restored.upstream
+    assert current_release(tmp_path, _OTHER.id) == other.upstream
+
+
+def test_profile_fallback_requires_compatible_and_untampered_cache(tmp_path, github):
+    old, _ = _resolve(tmp_path)
+    _expire(tmp_path)
+    github.release = _create_mock_release("0.1.84", book=None)
+    _resolve(tmp_path, preset=_OTHER)
+    with pytest.raises(ValueError, match="Missing SCAP release file"):
+        _resolve(tmp_path / "empty")
+    directory = release_cache(tmp_path)
+    archive = directory / f"{old.upstream.sha256}.zip"
+    archive.write_bytes(b"x" * archive.stat().st_size)
+    with pytest.raises(ValueError, match="checksums"):
+        _resolve(tmp_path)
+    (directory / "v0.1.83.json").write_bytes((directory / "v0.1.84.json").read_bytes())
+    with pytest.raises(ValueError, match="cached SCAP profile"):
+        _resolve(tmp_path)
+
+
 @pytest.mark.parametrize(
     "problem",
     [
@@ -202,11 +296,7 @@ def test_unavailable_update_uses_verified_cache_and_retries(tmp_path, github, fa
         "archive",
         "checksum",
         "size",
-        "profile",
-        "playbook",
-        "bad_tags",
-        "nested_task",
-        "connection_variables",
+        "invalid_yaml",
         "older",
         "retag",
     ],
@@ -233,19 +323,8 @@ def test_invalid_update_never_replaces_known_good_release(tmp_path, github, prob
         new.checksum = b"0" * 128 + b"  scap-security-guide-0.1.84.zip\n"
     elif problem == "size":
         asset["size"] += 1
-    elif problem == "profile":
-        new = _create_mock_release("0.1.84", profile="xccdf_example_profile_wrong")
-    elif problem == "playbook":
-        new = _create_mock_release("0.1.84", book=b"[]")
-    elif problem == "bad_tags":
-        new = _create_mock_release("0.1.84", book=_BOOK + b"    tags: [[rule]]\n")
-    elif problem == "nested_task":
-        new = _create_mock_release("0.1.84", book=_BOOK + b"    block: [no]\n")
-    elif problem == "connection_variables":
-        new = _create_mock_release(
-            "0.1.84",
-            book=_BOOK.replace(b"vars: {}", b"vars: {ansible_connection: local}"),
-        )
+    elif problem == "invalid_yaml":
+        new = _create_mock_release("0.1.84", book=b"[")
     elif problem == "older":
         new = _create_mock_release("0.1.82")
     elif problem == "retag":

@@ -10,21 +10,24 @@ import re
 import tempfile
 import time
 import zipfile
-from collections.abc import AsyncIterator, Iterator
-from contextlib import asynccontextmanager, closing, contextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import AsyncExitStack, asynccontextmanager, closing, contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import aiofiles
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
+from kerkov.core.compliance.openscap import ScapProfileUnavailable
 from kerkov.core.private_files import (
     FileLease,
     is_lease_busy,
     prepare_private_parent,
     write_private_json,
 )
+
+_T = TypeVar("_T")
 
 RELEASES = "https://github.com/ComplianceAsCode/content/releases"
 _API = "https://api.github.com/repos/ComplianceAsCode/content/releases"
@@ -94,8 +97,20 @@ def _read_receipt(path: Path) -> ScapRelease | None:
         return ScapRelease.model_validate_json(handle.read(4097))
 
 
-def current_release(root: Path) -> ScapRelease | None:
-    return _read_receipt(release_cache(root) / "current.json")
+def _profile_receipt(directory: Path, key: str) -> Path:
+    if not re.fullmatch(r"[a-z0-9-]{1,128}", key):
+        raise ValueError("Invalid SCAP profile cache key")
+    return directory / f"profile-{key}.json"
+
+
+def current_release(root: Path, key: str | None = None) -> ScapRelease | None:
+    directory = release_cache(root)
+    if key is None:
+        return _read_receipt(directory / "current.json")
+    release = _read_receipt(_profile_receipt(directory, key))
+    if release and _read_receipt(directory / f"v{release.version}.json") != release:
+        raise ValueError("The cached SCAP profile does not match its verified release")
+    return release
 
 
 def _save_receipt(path: Path, release: ScapRelease) -> None:
@@ -106,25 +121,27 @@ def _save_receipt(path: Path, release: ScapRelease) -> None:
 
 @asynccontextmanager
 async def _asset(client: httpx.AsyncClient, url: str) -> AsyncIterator[httpx.Response]:
-    try:
-        for _ in range(4):
-            async with client.stream("GET", url) as response:
-                if not response.is_redirect:
-                    response.raise_for_status()
-                    yield response
-                    return
-                target = response.headers.get("Location", "")
-                parsed = httpx.URL(target)
-                if (
-                    parsed.scheme != "https"
-                    or parsed.host not in _ASSET_HOSTS
-                    or parsed.port not in (None, 443)
-                    or parsed.userinfo
-                ):
-                    raise ValueError("Unexpected SCAP release download redirect")
-                url = target
-    except (httpx.RemoteProtocolError, httpx.InvalidURL) as exc:
-        raise ValueError("Invalid SCAP release response or redirect") from exc
+    for _ in range(4):
+        async with AsyncExitStack() as stack:
+            try:
+                response = await stack.enter_async_context(client.stream("GET", url))
+                if response.is_redirect:
+                    target = response.headers.get("Location", "")
+                    parsed = httpx.URL(target)
+                    if (
+                        parsed.scheme != "https"
+                        or parsed.host not in _ASSET_HOSTS
+                        or parsed.port not in (None, 443)
+                        or parsed.userinfo
+                    ):
+                        raise ValueError("Unexpected SCAP release download redirect")
+                    url = target
+                    continue
+            except (httpx.RemoteProtocolError, httpx.InvalidURL) as exc:
+                raise ValueError("Invalid SCAP release response or redirect") from exc
+            response.raise_for_status()
+            yield response
+            return
     raise ValueError("Too many SCAP release download redirects")
 
 
@@ -253,11 +270,13 @@ def _version_key(tag: str) -> tuple[int, ...]:
     return tuple(map(int, tag.split(".")))
 
 
-@asynccontextmanager
-async def verified_archive(
-    root: Path, saved: dict[str, Any] | None
-) -> AsyncIterator[tuple[ScapRelease, Path, bool]]:
-    """Select latest only for a fresh scan. Saved assessments can request their exact release."""
+async def bind_release(
+    root: Path,
+    key: str,
+    saved: dict[str, Any] | None,
+    bind: Callable[[ScapRelease, Path], Awaitable[_T]],
+) -> tuple[_T, bool]:
+    """Bind a verified archive and publish its receipts only after profile validation."""
     directory = release_cache(root)
     requested = None
     if saved is not None:
@@ -268,6 +287,7 @@ async def verified_archive(
         pointer = directory / "current.json"
         receipt = directory / f"v{requested}.json" if requested else pointer
         cached = _read_receipt(receipt)
+        previous = None if requested else current_release(root, key)
         release = cached
         offline = False
         refresh = not requested and (
@@ -321,9 +341,19 @@ async def verified_archive(
                         archive = directory / f"{release.sha256}.zip"
                     else:
                         candidate.replace(archive)
-        yield release, archive, offline
-        # Advance only after the requested profile and playbook have been validated.
+        if previous and _version_key(release.version) < _version_key(previous.version):
+            raise ValueError("Refusing an older ComplianceAsCode release")
+        try:
+            result = await bind(release, archive)
+        except ScapProfileUnavailable:
+            if previous is None or previous == release:
+                raise
+            # A different benchmark may already have advanced the shared release.
+            return await bind(previous, directory / f"{previous.sha256}.zip"), True
         if not known and not offline:
             _save_receipt(versioned, release)
         if refresh and not offline:
             _save_receipt(pointer, release)
+        if not requested and previous != release:
+            _save_receipt(_profile_receipt(directory, key), release)
+        return result, offline

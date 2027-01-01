@@ -967,9 +967,13 @@ the [latest stable ComplianceAsCode release](https://github.com/ComplianceAsCode
 on the first new scan or playbook import after six hours. Browsing profiles
 works offline. The first download is about 210 MB. Kerkov checks GitHub's
 asset digests, the published SHA-512 checksum and the selected files before
-making a release current. If the update service is unreachable, a new scan can
-use the verified cache and records a warning. A checksum mismatch, changed tag
-or unsupported profile stops preparation.
+making a release current. Each profile remembers its last compatible release.
+If an update is interrupted or drops a profile, its playbook or its shared
+controls, Kerkov can revalidate the cached release for that profile. This also
+applies when a new playbook has an unsupported structure. A scan using this
+fallback displays a warning and records the version it used. Other profiles can
+still update. Without compatible content, preparation stops. Checksum errors,
+changed tags and downgrades from the publisher also stop preparation.
 
 A new release can change the tasks behind a rule. Automatic selection checks
 the task groups, including nested tasks, for known modules, directives and

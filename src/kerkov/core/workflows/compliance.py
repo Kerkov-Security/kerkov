@@ -357,7 +357,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         )
         if self.scap_offline:
             self.output.warning(
-                f"Update check unavailable. Using verified ComplianceAsCode {self.scap_preset.source()['release']} from cache."
+                f"Update unavailable for this profile. Using verified ComplianceAsCode {self.scap_preset.source()['release']} from cache."
             )
 
     async def prepare(self, interrupt: InterruptHandle | None = None) -> None:

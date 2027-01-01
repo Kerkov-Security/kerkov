@@ -125,6 +125,13 @@ def test_latest_mapping_recomputes_rules_from_the_same_verified_release():
         mapping.verify_rule_ids({"a", "c"})
 
 
+def test_mapping_without_shared_rules_is_unavailable():
+    preset, target, reference = _create_mock_mapping()
+    reference = reference.replace(b"SRG-OS-000001-", b"SRG-OS-000009-")
+    with pytest.raises(scap_catalog.ScapProfileUnavailable, match="No shared controls"):
+        scap_catalog.bind_mapping(preset.mapping, target, reference, "a" * 64)
+
+
 def test_selects_only_shared_rules_with_matching_values_and_references():
     preset, local, foreign = _create_mock_mapping()
     raw = mapped_datastream(preset.mapping, local, foreign)

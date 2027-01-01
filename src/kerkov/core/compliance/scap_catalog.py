@@ -14,7 +14,7 @@ from typing import Any, Literal
 import aiofiles
 import httpx
 
-from kerkov.core.compliance.openscap import datastream_bytes
+from kerkov.core.compliance.openscap import ScapProfileUnavailable, datastream_bytes
 from kerkov.core.compliance.reports import MAX_REPORT_BYTES
 from kerkov.core.compliance.scap_fixes import validated_scap_play
 from kerkov.core.compliance.scap_mappings import (
@@ -31,11 +31,11 @@ from kerkov.core.compliance.scap_packages import (
 from kerkov.core.compliance.scap_releases import (
     RELEASES,
     ScapRelease,
+    bind_release,
     cache_lock,
     current_release,
     open_release,
     release_cache,
-    verified_archive,
 )
 from kerkov.core.private_files import prepare_private_parent
 
@@ -556,9 +556,11 @@ def _release_member(
 ) -> bytes:
     name = f"{release.name}/{relative}"
     entries = [e for e in bundle.infolist() if e.filename == name]
+    if not entries:
+        raise ScapProfileUnavailable(f"Missing SCAP release file {relative}")
     if len(entries) != 1 or not 0 < entries[0].file_size <= MAX_REPORT_BYTES:
         raise ValueError(
-            f"Missing, ambiguous or oversized SCAP release file {relative}"
+            f"Invalid, ambiguous or oversized SCAP release file {relative}"
         )
     return bundle.read(entries[0])
 
@@ -623,15 +625,18 @@ async def resolve_scap_release(
     """Bind a catalog choice to verified content before approval and preserve it for recovery."""
     if not preset.latest:
         return preset, False
-    async with verified_archive(root, saved) as (release, archive, offline):
+
+    async def bind(release: ScapRelease, archive: Path) -> ScapPreset:
         extract = asyncio.create_task(
             asyncio.to_thread(_bind_upstream, root, preset, release, archive, saved)
         )
         try:
-            return await asyncio.shield(extract), offline
+            return await asyncio.shield(extract)
         except asyncio.CancelledError:
             await asyncio.gather(extract, return_exceptions=True)
             raise
+
+    return await bind_release(root, preset.id, saved, bind)
 
 
 async def prepare_scap_preset(root: Path, preset: ScapPreset) -> Path:
@@ -673,7 +678,7 @@ def review_scap_playbook(
     """Verify an imported playbook against its cached release, without fetching updates."""
     if not preset.latest:
         return read_scap_playbook(path, preset), {}
-    release = current_release(root)
+    release = current_release(root, preset.id)
     if (
         release is None
         or path != _upstream_dir(root, release) / preset.playbook
@@ -698,7 +703,7 @@ def cached_scap_playbook(
     root: Path, preset: ScapPreset, *, verify: bool = False
 ) -> Path | None:
     if preset.latest:
-        release = preset.upstream or current_release(root)
+        release = preset.upstream or current_release(root, preset.id)
         if not release:
             return None
         path = _upstream_dir(root, release) / preset.playbook

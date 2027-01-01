@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from kerkov.core.compliance.openscap import ScapProfileUnavailable
 from kerkov.core.compliance.scap_modules import SCAP_MODULES
 
 if TYPE_CHECKING:
@@ -408,7 +409,9 @@ def validated_scap_play(pinned_playbook: bytes) -> dict[str, Any]:
         or not source[0]["tasks"]
         or not all(_valid_task(task) for task in source[0]["tasks"])
     ):
-        raise ValueError("The pinned OpenSCAP playbook has an unsupported structure")
+        raise ScapProfileUnavailable(
+            "The pinned OpenSCAP playbook has an unsupported structure"
+        )
     return source[0]
 
 

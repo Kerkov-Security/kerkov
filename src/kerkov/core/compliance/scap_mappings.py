@@ -9,7 +9,11 @@ from typing import Any, Literal
 
 from lxml import etree  # type: ignore[import-untyped]
 
-from kerkov.core.compliance.openscap import XCCDF_NAMESPACES, datastream_benchmark
+from kerkov.core.compliance.openscap import (
+    XCCDF_NAMESPACES,
+    ScapProfileUnavailable,
+    datastream_benchmark,
+)
 
 _X = f"{{{XCCDF_NAMESPACES[0]}}}"
 _BASE = "cis_level2_server"
@@ -72,7 +76,9 @@ def _selection(benchmark: Any, profile: str) -> _Selection:
     prefix = "xccdf_org.ssgproject.content_profile_"
     item = benchmark.find(f"{_X}Profile[@id='{prefix}{profile}']")
     if item is None or item.get("extends"):
-        raise ValueError("The mapped SCAP profile requires a resolved source profile")
+        raise ScapProfileUnavailable(
+            "The mapped SCAP profile requires a resolved source profile"
+        )
     selected = {
         e.get("idref"): e.get("selected") in {"true", "1"}
         for e in item.findall(_X + "select")
@@ -154,7 +160,7 @@ def bind_mapping(
     other = _selection(datastream_benchmark(reference), template.profile)
     matched = _shared_rules(local, other, template.profile)
     if not matched:
-        raise ValueError("No shared controls in this SCAP release")
+        raise ScapProfileUnavailable("No shared controls in this SCAP release")
     mapping = replace(
         template,
         target_sha256=hashlib.sha256(target).hexdigest(),
