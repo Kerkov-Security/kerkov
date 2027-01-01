@@ -50,6 +50,34 @@ def _open_and_drive(
 
 
 class SelectDialogTest(unittest.TestCase):
+    def test_benchmark_menu_expands_during_search_and_resets_when_cleared(self):
+        dialog = SelectDialog(
+            "Benchmark",
+            [
+                SelectOption("cis", "CIS"),
+                SelectOption("stig", "STIG"),
+                SelectOption("pci", "PCI DSS"),
+                SelectOption("other", "Other profiles"),
+                SelectOption("rhel10", "CIS Level 1 Server · RHEL 10"),
+            ],
+            match_words=True,
+            initial_count=4,
+        )
+
+        async def keys(pilot):
+            rows = dialog.query_one(OptionList)
+            search = dialog.query_one(Input)
+            self.assertEqual(rows.option_count, 4)
+            search.value = "cis rhel 10"
+            await pilot.pause()
+            self.assertEqual(rows.option_count, 1)
+            search.value = ""
+            await pilot.pause()
+            self.assertEqual(rows.option_count, 4)
+            await pilot.press("down", "down", "enter")
+
+        self.assertEqual(_open_and_drive(dialog, keys), "pci")
+
     def test_compliance_filter_matches_all_words_in_any_order(self):
         dialog = SelectDialog(
             "Baseline",

@@ -62,6 +62,7 @@ class SelectDialog(Dialog[str]):
         placeholder: str = "Type to filter",
         default: Optional[str] = None,
         match_words: bool = False,
+        initial_count: Optional[int] = None,
     ) -> None:
         super().__init__()
         self._title = title
@@ -69,6 +70,7 @@ class SelectDialog(Dialog[str]):
         self._placeholder = placeholder
         self._default = default
         self._match_words = match_words
+        self._initial_count = initial_count
         self._visible: list[SelectOption] = list(options)
 
     def compose(self) -> ComposeResult:
@@ -96,13 +98,14 @@ class SelectDialog(Dialog[str]):
         if self._match_words:
             words = query.casefold().split()
             matches = []
-            for option in self._options:
+            options = self._options if words else self._options[: self._initial_count]
+            for option in options:
                 label = option.label.casefold()
                 if all(word in label for word in words):
                     matches.append(option)
             self._show_options(matches)
             self.query_one(".dialog-hint", Static).update(
-                f"{len(matches)}/{len(self._options)} · ↑/↓ move · enter choose · esc cancel"
+                f"{len(matches)}/{len(options)} · ↑/↓ move · enter choose · esc cancel"
                 if matches
                 else "No matches. Edit the filter or press Esc."
             )

@@ -358,6 +358,7 @@ class ComplianceProjects {
       button.type = "button";
       button.dataset.complianceProject = item.id;
       button.dataset.profileSource = "community";
+      if (item.goal) button.dataset.goal = item.goal;
       const selected = item.openscap ? item.id === this.host.baselineId
         : item.url === this.selected && this.host.baselineId === "remote";
       button.setAttribute("aria-pressed", String(selected));

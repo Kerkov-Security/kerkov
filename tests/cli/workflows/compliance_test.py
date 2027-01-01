@@ -29,6 +29,7 @@ from kerkov.cli.workflows.compliance import (
 from kerkov.core.cancellable_task import EventInterrupt
 from kerkov.core.compliance.baselines import builtin_baselines
 from kerkov.core.compliance.profile_sources import profile_catalog
+from kerkov.core.compliance.recommendation import profile_goal
 from kerkov.core.compliance.scap_catalog import scap_catalog
 from kerkov.core.compliance.workflows import WorkflowRequest, WorkflowStore, new_record
 from kerkov.core.knowledge_base.models import LedgerEntry, LedgerSection
@@ -184,9 +185,19 @@ def test_collect_custom_profile_assess_skips_remediation_prompts():
 
 @pytest.mark.parametrize("preset", scap_catalog(), ids=lambda preset: preset["id"])
 def test_assess_offers_every_pinned_scap_profile(tmp_path, preset):
-    cli = _create_mock_cli(choices=["1", preset["id"], "0", "yes"])
+    goal = profile_goal(preset["id"])
+    cli = _create_mock_cli(choices=["1", goal, preset["id"], "0", "yes"])
     start = _assess(cli, "/assess", tmp_path)
-    options = dict(cli.input_manager.choose.await_args_list[1].args[1])
+    menu, profiles = cli.input_manager.choose.await_args_list[1:3]
+    assert menu.args[0] == "Benchmark"
+    assert [name for _, name in menu.args[1][: menu.kwargs["initial_count"]]] == [
+        "CIS",
+        "STIG",
+        "PCI DSS",
+        "Other profiles",
+    ]
+    options = dict(profiles.args[1])
+    assert all(profile_goal(key) == goal for key in options if key != "back")
     assert preset["name"] in options[preset["id"]]
     request = start.await_args.args[2]
     assert request.scap_preset_id == preset["id"]
@@ -198,6 +209,62 @@ def test_assess_offers_every_pinned_scap_profile(tmp_path, preset):
     assert "Profile project directory" not in cli.asked
 
 
+def test_benchmark_picker_can_go_back_and_choose_other_profiles():
+    baseline = builtin_baselines()[0]
+    cli = _create_mock_cli(
+        choices=["1", "pci", "back", "other", baseline["id"], "0", "yes"]
+    )
+    request = asyncio.run(collect_request(cli, "assess"))
+    assert request.baseline_id == baseline["id"]
+    choices = dict(cli.input_manager.choose.await_args_list[4].args[1])
+    assert compliance.CUSTOM in choices
+    assert not any(item["id"] in choices for item in scap_catalog())
+
+
+def test_escape_from_benchmark_profile_list_stops_before_ssh():
+    cli = _create_mock_cli(choices=["1", "stig", None])
+    with pytest.raises(SetupCancelled):
+        asyncio.run(collect_request(cli, "assess"))
+    assert not cli.asked
+
+
+@pytest.mark.parametrize(
+    ("keys", "expected"),
+    [
+        ("\x1b[B\r", "stig"),
+        ("\x1b[B\x1b[B\r", "pci"),
+        ("rhel 10 cis\r", "rhel10"),
+        ("rhel 10 cis\x15\r", "cis"),
+    ],
+)
+def test_terminal_benchmark_shortcuts_preserve_direct_profile_search(keys, expected):
+    with (
+        create_pipe_input() as pipe,
+        create_app_session(input=pipe, output=DummyOutput()),
+    ):
+        manager = InputManager(MagicMock())
+        pipe.send_text(keys)
+        value = asyncio.run(
+            asyncio.wait_for(
+                manager.choose(
+                    "Benchmark",
+                    [
+                        ("cis", "CIS"),
+                        ("stig", "STIG"),
+                        ("pci", "PCI DSS"),
+                        ("other", "Other profiles"),
+                        ("rhel10", "CIS Level 1 Server · RHEL 10"),
+                    ],
+                    filter_hint="Search all profiles",
+                    initial_count=4,
+                ),
+                4,
+            )
+        )
+        assert value == expected
+        assert not manager.is_switcher_active
+
+
 def test_assess_rechecks_the_selected_prepared_stig_project(tmp_path):
     entry = next(
         item for item in profile_catalog() if item["id"] == "mitre-rhel-9-stig"
@@ -207,7 +274,7 @@ def test_assess_rechecks_the_selected_prepared_stig_project(tmp_path):
         "commit": "a" * 40,
         "profile": str(tmp_path / "prepared"),
     }
-    cli = _create_mock_cli(choices=["1", entry["id"], "0", "yes"] * 2)
+    cli = _create_mock_cli(choices=["1", "stig", entry["id"], "0", "yes"] * 2)
     cli.config.compliance_projects_dir = tmp_path
     with patch.object(compliance, "ProfileProjects") as projects:
         cache = projects.return_value
@@ -215,7 +282,7 @@ def test_assess_rechecks_the_selected_prepared_stig_project(tmp_path):
         cache.get.return_value = project
         request = asyncio.run(collect_request(cli, "assess"))
         cache.get.assert_called_once_with(entry["url"], verify=True)
-        options = dict(cli.input_manager.choose.await_args_list[1].args[1])
+        options = dict(cli.input_manager.choose.await_args_list[2].args[1])
         assert entry["name"] in options[entry["id"]]
         assert request.scan.profile == project["profile"]
         assert request.baseline_id is request.scan.openscap is None

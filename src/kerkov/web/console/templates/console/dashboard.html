@@ -210,6 +210,17 @@
               <section id="compliance-profile-settings" class="compliance-profile-settings" aria-labelledby="compliance-baseline-heading">
                 <div class="compliance-step-heading"><h3 id="compliance-baseline-heading">Profiles</h3><span id="compliance-profile-name" class="compliance-caption">Linux account protection</span></div>
                 <div class="compliance-profile-toolbar">
+                  <div id="compliance-auto-options" class="compliance-auto-options">
+                    <label for="compliance-auto-goal">Benchmark</label>
+                    <select id="compliance-auto-goal">
+                      <option value="all">All profiles</option>
+                      {% for goal, label in compliance_benchmarks.items %}
+                      <option value="{{ goal }}">{{ label }}</option>
+                      {% endfor %}
+                      <option value="other">Other profiles</option>
+                      <option value="hardening">General Linux hardening</option>
+                    </select>
+                  </div>
                   <button type="button" id="compliance-auto" class="inventory-button" aria-pressed="false">Recommend a profile</button>
                   <button type="button" id="compliance-new-profile" class="inventory-button">New profile</button>
                   <button type="button" id="compliance-open-fixes" class="inventory-button">Community fixes</button>
@@ -246,14 +257,6 @@
                 <p id="compliance-selection" class="compliance-selection">Choose a Linux host to start an assessment.</p>
                 <p id="compliance-settings-status" class="compliance-caption" role="status"></p>
                 <div id="compliance-role-option"></div>
-                <label id="compliance-auto-options" class="compliance-auto-options" hidden>Assessment goal
-                  <select id="compliance-auto-goal">
-                    <option value="hardening">General Linux hardening</option>
-                    <option value="cis">CIS Linux</option>
-                    <option value="stig">DISA STIG</option>
-                    <option value="pci">PCI DSS v4.0.1</option>
-                  </select>
-                </label>
                   <div class="compliance-actions compliance-main-actions">
                     <button type="button" id="compliance-scap-recheck" class="inventory-button" hidden>Recheck Ansible</button>
                     <button id="compliance-customize" type="button" class="inventory-button" aria-expanded="false" aria-controls="compliance-advanced">Customize</button>

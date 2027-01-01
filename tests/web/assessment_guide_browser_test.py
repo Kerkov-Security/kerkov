@@ -7,6 +7,7 @@ import pytest
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import Page, expect
 
+from kerkov.core.compliance.scap_catalog import scap_preset
 from tests.web.compliance_projects_browser_test import URL, _open, _ready, _reply
 from tests.web.host_compliance_browser_test import (
     _create_mock_access,
@@ -110,6 +111,46 @@ def test_start_from_chat_waits_for_a_click_on_the_shown_setup(dashboard: Page, w
     assert request["remediation"] is None
     expect(draft).to_have_value("Tell me what happens next")
     expect(page.get_by_role("article", name="Compliance assessment")).to_have_count(1)
+
+
+@pytest.mark.parametrize("width,goal", [(340, "cis"), (760, "stig"), (1280, "pci")])
+def test_chat_benchmark_picker_requires_an_explicit_matching_request(
+    dashboard: Page, width, goal
+):
+    page = dashboard
+    page.set_viewport_size({"width": width, "height": 820})
+    _setup(page)
+    card = _guide(page, "/assess")
+    select = card.get_by_role("combobox", name="Benchmark")
+    expect(select).to_be_enabled()
+    expect(select.locator("option")).to_contain_text(
+        ["CIS", "STIG", "PCI DSS", "Other profiles"]
+    )
+    select.select_option(goal)
+    expect(select).to_have_value(goal)
+    expect(card).to_contain_text("example.com:2222")
+    expect(card.locator("button.inventory-primary")).to_have_text(
+        "Find matching profile"
+    )
+    expect(card.get_by_role("button", name="Start assessment")).to_have_count(0)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert not sent(page, "compliance.run")
+    card.get_by_role("button", name="Find matching profile").click()
+    expect(select).to_have_count(0)
+    request = last_request(page, "compliance.run")["workflow_request"]
+    assert request["goal"] == goal and request["action"] == "recommend"
+    assert request["scan"]["host"] == "example.com" and request["scan"]["port"] == 2222
+
+
+def test_chat_other_profiles_opens_the_library_without_starting(dashboard: Page):
+    page = dashboard
+    _setup(page)
+    card = _guide(page, "/assess")
+    card.get_by_role("combobox", name="Benchmark").select_option("other")
+    expect(page.locator("#compliance-auto-goal")).to_have_value("other")
+    expect(page.get_by_label("Search profiles")).to_be_focused()
+    expect(page.locator("#compliance-baselines button:visible").first).to_be_visible()
+    assert not sent(page, "compliance.run")
 
 
 def test_a_declined_assessment_stays_on_one_row(dashboard: Page):
@@ -300,6 +341,86 @@ def test_host_guide_opens_only_the_selected_endpoint_without_running_tools(
     button.click()
     expect(page.locator("#compliance-view")).to_be_visible()
     expect(page.locator("#compliance-result")).to_contain_text("example.com:2226")
+    assert not sent(page, "compliance.run")
+
+
+@pytest.mark.parametrize("action", ["fix", "review"])
+def test_reopening_same_saved_scan_returns_to_its_fixes_after_switching_benchmark(
+    dashboard: Page, action
+):
+    page = dashboard
+    _setup(page)
+    record = _create_mock_assessment(page, status="attention")
+    cis = scap_preset("cis-server-l1-rhel10-ssg-0.1.82")
+    record["label"] = cis.name
+    record["request"].update(baseline_id=None, scap_preset_id=cis.id)
+    record["request"]["scan"].update(
+        profile=cis.filename, openscap=cis.settings(), sudo=True
+    )
+    record["before"] = {
+        "counts": {"failed": 1},
+        "engine": "openscap",
+        "evidence_status": "scanned",
+        "report_sha256": "d" * 64,
+        "xccdf_counts": {"fail": 1},
+    }
+    _history(page, record)
+    card = _guide(page, "/assess fix", action="fix")
+    card.get_by_role("button", name="View fixes").click()
+    setup = page.locator("#compliance-setup")
+    benchmark = page.locator("#compliance-auto-goal")
+    page.locator("#compliance-setup-toggle").click()
+    expect(benchmark).to_be_visible()
+    benchmark.select_option("stig")
+    expect(page.locator("#compliance-launch-heading")).to_have_text("Assessment · STIG")
+    _history(page, record)
+    expect(benchmark).to_have_value("stig")
+    page.locator("#conversation-tab").click()
+    card = _guide(page, f"/assess {action}", action=action)
+    card.get_by_role(
+        "button", name="View fixes" if action == "fix" else "Review checks"
+    ).click()
+    expect(setup).to_have_js_property("open", False)
+    expect(page.locator("#compliance-setup-profile")).to_contain_text(cis.name)
+    expect(page.locator("#compliance-view .inventory-primary:visible")).to_have_text(
+        "Automatic fixes"
+    )
+    assert not sent(page, "compliance.run")
+    if action == "fix":
+        page.locator("#compliance-result-automatic").click()
+        request = last_request(page, "compliance.run")["workflow_request"]
+        assert request["action"] == "preview"
+        assert request["scap_selection"] == "automatic"
+        assert request["scap_fixes_of"] == record["id"]
+        assert request["scap_preset_id"] == cis.id
+        return
+    page.locator("#compliance-setup-toggle").click()
+    expect(benchmark).to_have_value("cis")
+    expect(page.locator("#compliance-profile-name")).to_have_text(cis.name)
+    assert not sent(page, "compliance.run")
+
+
+@pytest.mark.parametrize("goal", ["stig", "other"])
+def test_chat_benchmark_survives_opening_setup_over_a_saved_result(
+    dashboard: Page, goal
+):
+    page = dashboard
+    _setup(page)
+    record = _create_mock_assessment(page, status="attention")
+    record["before"] = {"counts": {"failed": 1}}
+    _history(page, record)
+    card = _guide(page, "/assess review", action="review")
+    card.get_by_role("button", name="Review checks").click()
+    page.locator("#conversation-tab").click()
+    card = _guide(page, "/assess")
+    card.get_by_role("combobox", name="Benchmark").select_option(goal)
+    if goal != "other":
+        card.get_by_role("button", name="Review setup").click()
+        expect(page.locator("#compliance-launch-heading")).to_have_text(
+            "Assessment · STIG"
+        )
+    expect(page.locator("#compliance-auto-goal")).to_have_value(goal)
+    expect(page.locator("#compliance-advanced")).to_have_js_property("open", False)
     assert not sent(page, "compliance.run")
 
 

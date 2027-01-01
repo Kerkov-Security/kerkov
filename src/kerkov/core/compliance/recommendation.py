@@ -4,9 +4,10 @@ import re
 import shlex
 from typing import Literal
 
-from kerkov.core.compliance.scap_catalog import scap_presets
+from kerkov.core.compliance.scap_catalog import scap_preset, scap_presets
 
 AssessmentGoal = Literal["hardening", "cis", "stig", "pci"]
+BENCHMARKS = {"cis": "CIS", "stig": "STIG", "pci": "PCI DSS"}
 
 _OS_RELEASE_PREFIX = "KERKOV_OS_RELEASE="
 _OSCAP_READY = "KERKOV_OSCAP_READY=1"
@@ -33,6 +34,19 @@ _GOALS = {
 
 class NoMatchingProfile(ValueError):
     """The identified platform has no catalog entry for this goal."""
+
+
+def profile_goal(profile_id: str) -> str | None:
+    """Group reviewed catalog entries without interpreting user-authored names."""
+    if preset := scap_preset(profile_id):
+        return preset.benchmark.goal
+    if profile_id in _STIG.values():
+        return "stig"
+    if profile_id == "devsec-cis-linux":
+        return "cis"
+    if profile_id == "devsec-linux":
+        return "hardening"
+    return None
 
 
 def recommend_profile(output: str, goal: AssessmentGoal) -> dict[str, str]:

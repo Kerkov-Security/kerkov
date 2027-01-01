@@ -79,8 +79,7 @@ class HostCompliance {
       heading.closest(".compliance-launch").scrollIntoView({ block });
     });
     this.el("compliance-profile-clear").addEventListener("click", () => {
-      this.el("compliance-profile-search").value = "";
-      this.el("compliance-profile-source").value = "all";
+      this.resetProfileFilters();
       this.filterProfiles();
       this.el("compliance-profile-search").focus();
     });
@@ -225,11 +224,12 @@ class HostCompliance {
     });
     this.builder = new ComplianceProfileBuilder(this);
     this.fixes = new ComplianceFixLibrary(this);
-    this.el("compliance-auto").addEventListener("click", () => this.selectLocalChoice("auto"));
-    this.el("compliance-auto-goal").addEventListener("change", () => {
-      this.clearRecommendationStatus();
-      this.updatePrimaryAction();
+    const benchmark = this.el("compliance-auto-goal");
+    this.el("compliance-auto").addEventListener("click", () => {
+      if (["all", "other"].includes(benchmark.value)) benchmark.value = "hardening";
+      this.chooseBenchmark();
     });
+    benchmark.addEventListener("change", () => this.chooseBenchmark());
     this.projects = new ComplianceProjects(this);
     this.guide = new AssessmentGuide(this);
     this.renderBaselines();
@@ -270,7 +270,7 @@ class HostCompliance {
     this.builder.reset();
     this.fixes.reset();
     this.recommendation = null;
-    this.el("compliance-auto-goal").value = "hardening";
+    this.el("compliance-auto-goal").value = "all";
     this.el("compliance-control-impact").value = "all";
     this.el("compliance-control-sort").value = "priority";
     this.closeReviewRequests();
@@ -465,6 +465,41 @@ class HostCompliance {
     this.filterProfiles();
   }
 
+  resetProfileFilters() {
+    this.el("compliance-profile-search").value = "";
+    this.el("compliance-profile-source").value = "all";
+    this.el("compliance-profile-settings").querySelector(".compliance-profile-library").scrollTop = 0;
+  }
+
+  chooseBenchmark() {
+    if (!this.inventory.canWrite()) return;
+    const goal = this.el("compliance-auto-goal").value;
+    // Opening setup from chat must keep this choice over the previous result.
+    if (this.savedRun) this.el("compliance-setup").dataset.record = this.savedRun.id;
+    this.resetProfileFilters();
+    this.clearRecommendationStatus();
+    if (goal !== "all" && goal !== "other") {
+      this.selectLocalChoice("auto");
+    } else if (this.baselineId === "auto" || !this.matchesBenchmark(this.selectedGoal())) {
+      this.selectLocalChoice(this.baselines[0].id);
+    } else {
+      this.filterProfiles();
+    }
+  }
+
+  selectedGoal() {
+    if (this.baselineId === "remote") {
+      return this.projects.catalog.find(item => !item.openscap && item.url === this.projects.selected)?.goal;
+    }
+    return this.scapPreset()?.goal;
+  }
+
+  matchesBenchmark(goal) {
+    const benchmark = this.el("compliance-auto-goal").value;
+    return benchmark === "all" || benchmark === goal ||
+      (benchmark === "other" && (!goal || goal === "hardening"));
+  }
+
   filterProfiles() {
     const terms = this.el("compliance-profile-search").value.toLowerCase().match(/\S+/g) || [];
     const source = this.el("compliance-profile-source").value;
@@ -473,7 +508,8 @@ class HostCompliance {
     let visible = 0;
     for (const card of cards) {
       const text = Array.from(card.children, child => child.textContent).join(" ").toLowerCase();
-      card.hidden = (source !== "all" && card.dataset.profileSource !== source) || !terms.every(term => text.includes(term));
+      card.hidden = !this.matchesBenchmark(card.dataset.goal) ||
+        (source !== "all" && card.dataset.profileSource !== source) || !terms.every(term => text.includes(term));
       if (!card.hidden) visible += 1;
     }
     for (const [list, heading] of [["compliance-projects", "compliance-community-heading"], ["compliance-local-profiles", "compliance-local-heading"]]) {
@@ -483,7 +519,7 @@ class HostCompliance {
     this.el("compliance-custom-heading").hidden = !customVisible;
     this.el("compliance-custom-profiles").hidden = !customVisible;
     this.el("compliance-profile-empty").hidden = visible > 0;
-    this.el("compliance-profile-count").hidden = !terms.length && source === "all";
+    this.el("compliance-profile-count").hidden = !terms.length && source === "all" && this.el("compliance-auto-goal").value === "all";
     this.text("compliance-profile-count", `${visible} of ${cards.length} profiles`);
   }
 
@@ -672,9 +708,13 @@ class HostCompliance {
     const preset = this.scapPreset();
     const custom = this.customProfile();
     const auto = this.baselineId === "auto";
-    if (!auto) this.clearRecommendationStatus();
+    const benchmark = this.el("compliance-auto-goal");
+    if (!auto) {
+      this.clearRecommendationStatus();
+      if (!this.matchesBenchmark(this.selectedGoal())) benchmark.value = "all";
+    }
     this.el("compliance-auto").setAttribute("aria-pressed", String(auto));
-    this.el("compliance-auto-options").hidden = !auto;
+    this.el("compliance-auto").hidden = auto;
     this.el("compliance-custom").hidden = !!baseline || openscap || !!custom || auto;
     const scapSettings = this.el("compliance-openscap");
     scapSettings.hidden = !openscap || !!preset;
@@ -687,7 +727,7 @@ class HostCompliance {
       : `Preview checks for Python 3 without installing it. Other Ansible tasks can still make changes in check mode. ${COMPLIANCE_PYTHON_NOTICE} Apply runs the fixes and checks the host again. Tool approvals still apply.`);
     for (const field of this.el("compliance-custom").querySelectorAll(".compliance-custom-fix")) field.hidden = remote;
     if (remote) this.field("profile").value = this.projects.ready?.profile || "";
-    const profileLabel = custom?.name || (auto ? "Profile recommendation" : preset?.name) || (openscap ? "SCAP datastream" : remote ? this.projects.selectedName() : "Existing InSpec project");
+    const profileLabel = custom?.name || (auto ? benchmark.selectedOptions[0].text : preset?.name) || (openscap ? "SCAP datastream" : remote ? this.projects.selectedName() : "Existing InSpec project");
     this.text("compliance-profile-name", baseline?.name || profileLabel);
     this.text("compliance-launch-heading", `Assessment · ${baseline?.name || profileLabel}`);
     this.text("compliance-changes", custom || auto || remote ? "" : baseline?.changes || (openscap ? "Stage the selected datastream and assess with OpenSCAP." : "Assess an existing profile project. Configure an Ansible playbook only when requesting remediation."));
@@ -2052,7 +2092,7 @@ class HostCompliance {
     const role = (scan.user === "root" || scan.sudo) && this.fixes.roleFor(candidate.url);
     const proceed = automatic => {
       if (this.el("compliance-auto-goal").value !== goal) {
-        card.status.textContent = "The assessment goal changed. Request a new recommendation for the current goal.";
+        card.status.textContent = "The benchmark changed. Find a matching profile again before scanning.";
         return this.offerProfileReview(card);
       }
       if (!sameEndpoint() || this.baselineId !== "auto" || this.assessmentCard) {
@@ -2363,6 +2403,11 @@ class HostCompliance {
   openSavedRun(record) {
     const asset = this.inventory.entries.get(record.request.resource_id);
     if (asset?.entry.value === record.request.scan.host) this.selectResource(asset.id, false, true);
+    // Explicit navigation to the same result should leave setup. Background refreshes should not.
+    const setup = this.el("compliance-setup");
+    setup.open = false;
+    delete setup.dataset.record;
+    this.clearRecommendationStatus();
     this.showSavedRun(record);
   }
 
@@ -2842,6 +2887,8 @@ class HostCompliance {
     this.projects.deselect();
     this.selectResource(request.resource_id, false);
     this.baselineId = request.custom_profile?.id || request.scap_preset_id || (request.scan.openscap ? "openscap" : request.baseline_id || "custom");
+    this.el("compliance-auto-goal").value = this.scapPreset()?.goal || "all";
+    this.resetProfileFilters();
     this.renderBaselines();
     this.renderSelection();
     for (const [key, value] of Object.entries(request.scan)) {
