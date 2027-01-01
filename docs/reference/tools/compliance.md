@@ -863,6 +863,12 @@ preview must use the same benchmark even when two profiles share a datastream.
 The RHEL 9 STIG assessment still uses MITRE InSpec and the
 [Ansible-Lockdown role](#community-remediation-library).
 
+Ubuntu AIDE fixes install `aide` and `aide-common` without optional APT
+recommendations. This keeps the database tools available and avoids installing
+a mail server as a side effect. The preview lists the packages. Installing
+audit tools can make additional audit checks applicable. Review the verification
+results for newly applicable rules and for changes to previously passing checks.
+
 The first scan downloads the [pinned SCAP Security Guide
 release](https://github.com/ComplianceAsCode/content/releases/tag/v0.1.82) to the
 controller (about 175 MB). Kerkov verifies the archive and the four selected

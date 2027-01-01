@@ -181,6 +181,24 @@ def _access_risk(rule: str, ssh_user: str, uses_sudo: bool) -> str | None:
     return None
 
 
+def _ubuntu_aide_task(task: dict[str, Any]) -> dict[str, Any]:
+    # aide-common supplies aideinit, but its optional mail client pulls in Postfix.
+    for module in ("ansible.builtin.package", "ansible.builtin.apt"):
+        if task.get(module) == {"name": "aide", "state": "present"}:
+            result = task.copy()
+            del result[module]
+            result["name"] = (
+                f"{task['name']} (aide and aide-common without recommended packages)"
+            )
+            result["ansible.builtin.apt"] = {
+                "name": ["aide", "aide-common"],
+                "state": "present",
+                "install_recommends": False,
+            }
+            return result
+    return task
+
+
 def plan_scap_fixes(
     *,
     workspace: Path,
@@ -191,6 +209,7 @@ def plan_scap_fixes(
     selected: list[str] | None,
     ssh_user: str,
     uses_sudo: bool,
+    os_id: str = "rhel",
 ) -> dict[str, Any]:
     """Write a single-host play from the matching, runnable rule task groups."""
     controls = _controls(evidence, workspace, assessment)
@@ -226,6 +245,8 @@ def plan_scap_fixes(
     groups: dict[str, list[tuple[int, dict[str, Any]]]] = defaultdict(list)
     shared_facts: list[tuple[int, dict[str, Any]]] = []
     for index, task in enumerate(play["tasks"]):
+        if os_id == "ubuntu":
+            task = _ubuntu_aide_task(task)
         tags = task.get("tags", [])
         rule_ids = {tagged[tag] for tag in tags if tag in tagged}
         if not rule_ids and "always" in tags:
