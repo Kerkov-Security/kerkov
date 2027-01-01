@@ -61,6 +61,10 @@ _AUDIT_WATCHES = (
     "audit_rules_usergroup_modification_",
 )
 _DEFAULT_RULES_FILE = "/etc/audit/rules.d/audit.rules"
+_AUDIT_SERVICE_TASK = {
+    "name": "Ensure initscripts-service is installed for the auditd restart",
+    "ansible.builtin.package": {"name": "initscripts-service", "state": "present"},
+}
 
 
 def _audit_loader_tasks() -> list[dict[str, Any]]:
@@ -347,6 +351,7 @@ def plan_scap_fixes(
         else []
     )
     audit_watches: set[str] = set()
+    restart_audit: set[str] = set()
     for rule_id, title in sorted(failed.items()):
         reason = _access_risk(
             rule_id.removeprefix(_RULE_PREFIX), ssh_user, uses_sudo
@@ -361,6 +366,17 @@ def plan_scap_fixes(
             )
         else:
             task_names = [task["name"] for _, task in groups[rule_id]]
+            if (
+                os_id in {"almalinux", "rocky"}
+                and os_major == 9
+                and any(
+                    task.get("ansible.builtin.command")
+                    == "/usr/sbin/service auditd restart"
+                    for _, task in groups[rule_id]
+                )
+            ):
+                restart_audit.add(rule_id)
+                task_names.insert(0, _AUDIT_SERVICE_TASK["name"])
             if loader and rule_id.removeprefix(_RULE_PREFIX).startswith(_AUDIT_WATCHES):
                 audit_watches.add(rule_id)
                 task_names[:0] = [task["name"] for task in loader]
@@ -385,6 +401,8 @@ def plan_scap_fixes(
     ):
         raise ValueError("Choose distinct OpenSCAP checks with available fixes")
     tasks = loader if selection & audit_watches else []
+    if selection & restart_audit:
+        tasks.append(_AUDIT_SERVICE_TASK)
     if selection:
         ordered = sorted(
             [*shared_facts, *(item for rule in selection for item in groups[rule])]

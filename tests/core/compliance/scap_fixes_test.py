@@ -187,24 +187,8 @@ def test_automatic_fixes_require_every_task_to_be_eligible(tmp_path):
     assert individual["task_count"] == 2
 
 
-@pytest.mark.parametrize(
-    "os_id,major,loader",
-    [
-        ("almalinux", 10, True),
-        ("rocky", 10, True),
-        ("almalinux", 9, False),
-        ("rocky", 9, False),
-        ("rhel", 10, False),
-        ("debian", 12, False),
-    ],
-)
-def test_audit_rules_loader_only_for_selected_watches(tmp_path, os_id, major, loader):
+def _audit_tasks(tmp_path, os_id, major, rules, *, restart=False):
     prefix = "xccdf_org.ssgproject.content_rule_"
-    rules = [
-        "audit_rules_login_events_lastlog",
-        "audit_rules_usergroup_modification_group",
-        "journald_storage",
-    ]
     evidence = Mock(spec=ReviewEvidence)
     evidence.load.return_value = (
         {
@@ -223,6 +207,10 @@ def test_audit_rules_loader_only_for_selected_watches(tmp_path, os_id, major, lo
         }
         for rule in rules
     ]
+    if restart:
+        for task in tasks[:2]:
+            del task["ansible.builtin.debug"]
+            task["ansible.builtin.command"] = "/usr/sbin/service auditd restart"
     destination = tmp_path / "remediate.yml"
     params = dict(
         workspace=tmp_path,
@@ -241,6 +229,29 @@ def test_audit_rules_loader_only_for_selected_watches(tmp_path, os_id, major, lo
         os_id=os_id,
         os_major=major,
     )
+    return params, tasks
+
+
+@pytest.mark.parametrize(
+    "os_id,major,loader",
+    [
+        ("almalinux", 10, True),
+        ("rocky", 10, True),
+        ("almalinux", 9, False),
+        ("rocky", 9, False),
+        ("rhel", 10, False),
+        ("debian", 12, False),
+    ],
+)
+def test_audit_rules_loader_only_for_selected_watches(tmp_path, os_id, major, loader):
+    prefix = "xccdf_org.ssgproject.content_rule_"
+    rules = [
+        "audit_rules_login_events_lastlog",
+        "audit_rules_usergroup_modification_group",
+        "journald_storage",
+    ]
+    params, tasks = _audit_tasks(tmp_path, os_id, major, rules)
+    destination = params["destination"]
     plan_scap_fixes(**params, selected=[prefix + rules[2]])
     assert yaml.safe_load(destination.read_text())[0]["tasks"] == [tasks[2]]
     plan = plan_scap_fixes(**params, selected=None, automatic=True)
@@ -273,6 +284,32 @@ def test_audit_rules_loader_only_for_selected_watches(tmp_path, os_id, major, lo
     assert yaml.safe_load(destination.read_text())[0]["tasks"] == actual[:4]
     assert individual["available"][0]["tasks"] == [t["name"] for t in actual[:4]]
     assert individual["available"][-1]["tasks"] == [rules[2]]
+
+
+@pytest.mark.parametrize("os_id", ["almalinux", "rocky"])
+def test_service_prerequisite_only_for_selected_restarts(tmp_path, os_id):
+    rules = [
+        "audit_rules_login_events_faillock",
+        "audit_rules_login_events_lastlog",
+        "journald_storage",
+    ]
+    params, tasks = _audit_tasks(tmp_path, os_id, 9, rules, restart=True)
+    dest = params["destination"]
+    prefix = "xccdf_org.ssgproject.content_rule_"
+    plan_scap_fixes(**params, selected=[prefix + rules[-1]])
+    assert yaml.safe_load(dest.read_bytes())[0]["tasks"] == tasks[-1:]
+    plan = plan_scap_fixes(**params, selected=None, automatic=True)
+    install, *rest = yaml.safe_load(dest.read_bytes())[0]["tasks"]
+    assert install["ansible.builtin.package"] == {
+        "name": "initscripts-service",
+        "state": "present",
+    }
+    assert rest == tasks
+    assert [entry["tasks"] for entry in plan["available"]] == [
+        [install["name"], rules[0]],
+        [install["name"], rules[1]],
+        [rules[-1]],
+    ]
 
 
 @pytest.mark.parametrize("module", ["ansible.builtin.apt", "ansible.builtin.package"])

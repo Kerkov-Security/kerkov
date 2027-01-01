@@ -887,6 +887,8 @@ The RHEL 9 STIG assessment still uses MITRE InSpec and the
 **STIG-aligned** means the distribution adapted RHEL content. Some Rocky Linux
 checks retain RHEL titles. The scan and the fixes use Rocky Linux files and
 check the target release. These results do not establish DISA certification.
+On AlmaLinux and Rocky Linux 9, Apply ensures `initscripts-service` is present
+when selected tasks use `/usr/sbin/service` to restart auditd.
 For selected audit watches on AlmaLinux and Rocky Linux 10, Apply ensures the
 `audit-rules` package is present and restricts group and other access to the
 default `audit.rules` file if the package creates it. Existing files keep their
