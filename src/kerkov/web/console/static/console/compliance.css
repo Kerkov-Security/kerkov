@@ -272,6 +272,7 @@ button[data-docker-check] { display: block; margin-top: 8px; }
 .assessment-guide .command-reply-title { font-size: 15px; font-weight: 600; }
 .assessment-guide .compliance-chat-target { color: var(--text); }
 .assessment-guide .compliance-chat-actions { margin-top: 14px; }
+.assessment-benchmark { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .compliance-chat-summary .assessment-choice {
   width: 100%;
   max-width: 100%;
@@ -283,6 +284,7 @@ button[data-docker-check] { display: block; margin-top: 8px; }
   border-radius: 8px;
   font: inherit;
 }
+.assessment-benchmark .assessment-choice { flex: 1 1 180px; min-width: 0; max-width: 340px; margin: 0; }
 .compliance-chat-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
 .compliance-chat-actions:not(:empty) { margin-top: 8px; }
 .compliance-chat-actions label { display: grid; gap: 4px; }
@@ -349,9 +351,11 @@ button[data-docker-check] { display: block; margin-top: 8px; }
 .compliance-role button { margin-top: 6px; }
 
 
-.compliance-profile-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.compliance-profile-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .compliance-profile-toolbar [aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
-.compliance-auto-options { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12px; margin-top: 8px; }
+.compliance-auto-options { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12px; font-weight: 500; flex: 1 1 270px; min-width: 0; }
+.compliance-auto-options select { flex: 1 1 170px; min-width: 0; max-width: 100%; }
+.compliance-profile-settings:has(#compliance-auto[aria-pressed="true"]) .compliance-profile-library { max-height: min(26vh, 210px); }
 .compliance-profile-builder :is(input:not([type="checkbox"]), select) { width: 100%; }
 .compliance-custom-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: stretch; gap: 8px; }
 .compliance-profile-builder { box-sizing: border-box; width: min(680px, calc(100% - 24px)); max-height: 85dvh; overflow-y: auto; color: var(--text); background: var(--panel-soft); border: 1px solid var(--line); border-radius: 10px; padding: 20px; }

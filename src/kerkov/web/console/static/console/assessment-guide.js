@@ -80,12 +80,46 @@ class AssessmentGuide {
     return button;
   }
 
+  benchmarkPicker(card) {
+    const c = this.compliance;
+    const source = c.el("compliance-auto-goal");
+    const label = c.node("label", "assessment-benchmark", "Benchmark");
+    const select = document.createElement("select");
+    select.className = "assessment-choice";
+    select.dataset.complianceWrite = "";
+    select.disabled = source.disabled;
+    if (c.baselineId !== "auto") select.add(new Option("Current profile", ""));
+    for (const choice of source.options) {
+      if (choice.value !== "all") select.add(new Option(choice.text, choice.value));
+    }
+    select.value = c.baselineId === "auto" ? source.value : "";
+    select.addEventListener("change", () => {
+      if (!select.isConnected || this.card !== card || this.context !== c.inventory.contextId ||
+          !c.inventory.canWrite() || c.workflowId || c.pendingAssessment || c.assessmentCard || !select.value) return;
+      source.value = select.value;
+      c.chooseBenchmark();
+      if (select.value === "other") {
+        this.dismiss("Choose a profile in Compliance.");
+        c.inventory.showView("compliance");
+        c.el("compliance-setup").open = true;
+        c.el("compliance-profile-search").focus();
+        return;
+      }
+      this.render();
+      card.summary.querySelector(".assessment-choice")?.focus({ preventScroll: true });
+    });
+    label.append(select);
+    card.summary.append(label);
+    return label;
+  }
+
   newAssessment(card) {
     const c = this.compliance;
     const choose = !c.host() || (c.hosts().length > 1 && c.chosenHostIdentity !== c.selectedIdentity);
     const profile = c.el("compliance-profile-name").textContent;
     const availableRole = c.fixes.scanRole();
     const scan = c.form.querySelector('[data-compliance-action="assess"]');
+    const picker = this.benchmarkPicker(card);
     if (choose) {
       card.target.textContent = profile;
       card.target.hidden = false;
@@ -117,6 +151,7 @@ class AssessmentGuide {
       }
       this.card = null;
       c.assessmentCard = card;
+      picker.remove();
       card.controls.replaceChildren();
       c.scanHost(role);
     };

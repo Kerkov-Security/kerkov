@@ -87,10 +87,14 @@ Chat-created guests are separate from managed Proving Ground labs.
 ## Terminal workflow
 
 In the CLI or TUI, record the host with `/asset add ip <address>` and enter
-`/assess`. Start typing a host name or IP to filter the first list. In the
-baseline list, type `rhel 10 cis`, for example, to find the RHEL 10 CIS
-Server profile. Select the match with ↑/↓ and Enter, then check the SSH
-settings. Esc cancels a picker.
+`/assess`. Choose a host, then select **CIS**, **STIG** or **PCI DSS**
+from **Benchmark**. Choose the profile for the host's OS and release, then
+check the SSH settings. **Other profiles** includes built-in checks and
+existing projects. Use ↑/↓ and Enter to choose, **Back to benchmarks** to
+change benchmarks, or Esc to cancel.
+
+For a shortcut, type `rhel 10 cis` at **Benchmark** to search all profiles
+directly. You can also filter the host list by name or IP.
 
 Use `/assess review` for the results or `/assess fix` for automatic fixes.
 Choose by host, port, benchmark and scan time. To narrow the choices,
@@ -102,7 +106,7 @@ can also type **run compliance** or **restart compliance** on its own
 to open the same guided flow. Questions and requests with additional
 conditions stay in chat.
 
-The **Baseline** picker includes the pinned OpenSCAP catalog sorted by OS and
+The profile list includes the pinned OpenSCAP catalog sorted by OS and
 release, along with prepared
 Cinc catalog projects, such as the RHEL 9 STIG profile. Choose the entry for
 your host's distribution and release. OpenSCAP entries supply the datastream,
@@ -431,8 +435,8 @@ package, and service checks. Kerkov saves your checks under
 The current profile revision is checked before preparing a scan. Reassessment
 uses the snapshot stored with the original run.
 
-**Recommend a profile** suggests a profile from the catalog based on the
-target's Linux release and the selected assessment goal. A read-only SSH probe
+In the browser, choose a **Benchmark** in the `/assess` card or in **Compliance**
+and select **Find matching profile**. A read-only SSH probe
 uses the current approval mode and trusted host key. The recommendation is
 shown in Conversation for review before the normal assessment begins.
 

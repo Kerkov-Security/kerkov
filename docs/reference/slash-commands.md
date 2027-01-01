@@ -184,8 +184,12 @@ active. CTF targets Red; starting it in another mode only warns. In the web
 console, `/workflow ctf` and its CTF page do the same.
 
 Start compliance from Conversation with `/assess` or **run compliance**.
+Choose **CIS**, **STIG** or **PCI DSS** under **Benchmark**. In a terminal,
+select the OS profile or type `rhel 10 cis` at the benchmark menu to search
+all profiles. In the browser, **Find matching profile** checks the host's
+platform before you choose whether to scan.
 Use `/assess restart` or **restart compliance** to select an earlier run.
-Use `/assess review` or `/assess fix` in a terminal. Search by host or
+Use `/assess review` or `/assess fix` to choose a saved assessment. Search by host or
 benchmark, use ↑/↓ to move and press Enter to choose. Use Esc to cancel.
 In the browser, use **Review checks** or **Automatic fixes** on the assessment.
 

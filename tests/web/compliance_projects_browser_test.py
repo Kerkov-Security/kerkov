@@ -29,6 +29,68 @@ URL = "https://github.com/dev-sec/linux-baseline"
 COMMIT = "a" * 40
 
 
+@pytest.mark.parametrize("width", [320, 390, 1024, 1440])
+def test_benchmark_picker_starts_visible_and_filters_only_matching_profiles(
+    dashboard: Page, width
+):
+    page = dashboard
+    page.set_viewport_size({"width": width, "height": 900})
+    open_compliance(page)
+    emit_access(page, [_create_mock_access()])
+    goal = page.get_by_label("Benchmark", exact=True)
+    expect(goal).to_be_visible()
+    expect(goal).to_have_value("all")
+    expect(goal.locator("option")).to_have_text(
+        [
+            "All profiles",
+            "CIS",
+            "STIG",
+            "PCI DSS",
+            "Other profiles",
+            "General Linux hardening",
+        ]
+    )
+    assert page.locator(".compliance-profile-toolbar").evaluate(
+        "el => el.scrollWidth <= el.clientWidth"
+    )
+    page.get_by_label("Search profiles").fill("no match")
+    page.get_by_label("Profile source").select_option("local")
+    for key, label in [("cis", "CIS"), ("stig", "STIG"), ("pci", "PCI DSS")]:
+        goal.select_option(key)
+        _expect_setup_action(page, "Find matching profile")
+        expect(page.get_by_label("Search profiles")).to_have_value("")
+        expect(page.get_by_label("Profile source")).to_have_value("all")
+        names = page.locator(
+            ".compliance-profile-library button.compliance-baseline:visible strong"
+        ).all_text_contents()
+        assert names and all(label in name for name in names)
+        assert any(name.endswith("RHEL 10") for name in names)
+        if key == "pci":
+            assert all("Ubuntu" not in name for name in names)
+        else:
+            assert any("Ubuntu 24.04" in name for name in names)
+        assert not sent(page, "compliance.run")
+    page.get_by_label("Sort profiles").select_option("os")
+    page.get_by_label("Search profiles").fill("rhel 10")
+    target = page.locator("#compliance-projects button:visible")
+    expect(target).to_have_count(1)
+    target.click()
+    expect(goal).to_have_value("pci")
+    _expect_setup_action(page, "Scan host")
+    goal.select_option("stig")
+    _expect_setup_action(page, "Find matching profile")
+    expect(page.locator("#compliance-projects [aria-pressed=true]")).to_have_count(0)
+    goal.select_option("other")
+    expect(page.locator("#compliance-baselines button:visible").first).to_be_visible()
+    expect(
+        page.locator(".compliance-profile-library button[data-goal=stig]:visible")
+    ).to_have_count(0)
+    goal.select_option("cis")
+    snapshot(page, [], context_id="next-engagement")
+    expect(goal).to_have_value("all")
+    assert not sent(page, "compliance.run")
+
+
 @pytest.mark.parametrize("width", [390, 1024, 1440])
 def test_sort_profiles_by_os_keeps_filters_and_numeric_release_order(
     dashboard: Page, width
@@ -520,7 +582,7 @@ def test_auto_recommends_a_verified_platform_and_waits_for_review(dashboard: Pag
     emit_access(page, [_create_mock_access()])
     _reply(page, "compliance.projects", projects=[])
     page.get_by_role("button", name="Recommend a profile", exact=True).click()
-    page.get_by_label("Assessment goal").select_option("stig")
+    page.get_by_label("Benchmark", exact=True).select_option("stig")
     expect(page.get_by_role("button", name="Scan host", exact=True)).to_be_hidden()
     page.get_by_role("button", name="Find matching profile", exact=True).click()
     detection = last_request(page, "compliance.run")
@@ -821,8 +883,7 @@ def test_failed_community_scan_opens_evidence_review_directly(dashboard: Page, r
 
 def _recommend_linux(page, goal, major, *, distro="rhel", projects=None):
     _reply(page, "compliance.projects", projects=projects or [])
-    page.get_by_role("button", name="Recommend a profile", exact=True).click()
-    page.get_by_label("Assessment goal").select_option(goal)
+    page.get_by_label("Benchmark", exact=True).select_option(goal)
     _expect_setup_action(page, "Find matching profile")
     page.get_by_role("button", name="Find matching profile", exact=True).click()
     detection = last_request(page, "compliance.run")
@@ -853,7 +914,7 @@ def test_unmatched_recommendation_highlights_goal_and_clears_stale_status(
     emit_access(page, [_create_mock_access()])
     _reply(page, "compliance.projects", projects=[])
     page.get_by_role("button", name="Recommend a profile", exact=True).click()
-    goal = page.get_by_label("Assessment goal")
+    goal = page.get_by_label("Benchmark", exact=True)
     goal.select_option("pci")
     page.get_by_role("button", name="Find matching profile").click()
     request = last_request(page, "compliance.run")
@@ -930,13 +991,13 @@ def test_recommendation_cannot_scan_after_the_goal_changes(dashboard: Page):
     emit_access(page, [_create_mock_access()])
     _recommend_linux(page, "cis", 10)
     page.locator("#compliance-tab").click()
-    page.get_by_label("Assessment goal").select_option("stig")
+    page.get_by_label("Benchmark", exact=True).select_option("stig")
     page.locator("#conversation-tab").click()
     card = page.get_by_role("article", name="Compliance assessment")
     card.get_by_role("button", name="Scan with recommended profile").click()
-    expect(card).to_contain_text("The assessment goal changed")
+    expect(card).to_contain_text("The benchmark changed")
     card.get_by_role("button", name="Review assessment setup").click()
-    expect(page.get_by_label("Assessment goal")).to_have_value("stig")
+    expect(page.get_by_label("Benchmark", exact=True)).to_have_value("stig")
     _expect_setup_action(page, "Find matching profile")
     assert len(sent(page, "compliance.run")) == 1
 

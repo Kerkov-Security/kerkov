@@ -134,6 +134,7 @@ class TuiInputManager(InterruptHandle):
         *,
         default: Optional[str] = None,
         filter_hint: Optional[str] = None,
+        initial_count: Optional[int] = None,
     ) -> Optional[str]:
         return await self._require_app().dialogs.open(
             SelectDialog(
@@ -142,5 +143,6 @@ class TuiInputManager(InterruptHandle):
                 default=default,
                 placeholder=filter_hint or "Type to filter",
                 match_words=bool(filter_hint),
+                initial_count=initial_count,
             )
         )

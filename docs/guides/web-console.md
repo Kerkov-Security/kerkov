@@ -690,8 +690,13 @@ profile screen is needed.
 
 ## Compliance
 
-In **Conversation**, type **run compliance** or `/assess`. Check the host,
-port and profile on the card, then choose **Start assessment**. **Review
+In **Conversation**, type **run compliance** or `/assess`. Check the host
+and port on the card. Choose **CIS**, **STIG** or **PCI DSS** from
+**Benchmark**, then choose **Find matching profile**. Selecting a benchmark
+alone does not contact the host. Check the detected OS and profile before
+starting the scan. **Other profiles** opens the profile library.
+
+To scan with the current profile, choose **Start assessment**. **Review
 setup** opens the profile and connection settings. For a prepared profile
 with a paired role, **Automatic fixes** is a separate action. Read the
 whole-role warning before choosing it. Asking for an assessment in chat
@@ -889,9 +894,13 @@ saved scans retain the checks from the revision they assessed.
 To enter a new host, choose **+ Add host** and fill in the resource form.
 **Add resource** saves the host and returns to Compliance.
 
-Select **Recommend a profile** and choose an **Assessment goal** if you need a
-specific benchmark such as DISA STIG, CIS Linux, or PCI DSS. The default is
-general Linux hardening. **Find matching profile** uses the selected SSH endpoint and its
+In **Profiles**, choose a **Benchmark** to narrow the library. For example,
+select **PCI DSS** to see only PCI DSS profiles. Choose a specific profile
+to scan directly, or let Kerkov match the host to a profile. **All profiles**
+restores the full library. **Recommend a profile** defaults to **General
+Linux hardening** when no benchmark is selected.
+
+**Find matching profile** uses the selected SSH endpoint and its
 recorded access to read the host's Linux release under the current approval
 mode. Conversation shows the detected platform and recommended profile.
 For eligible community profiles, **Automatic fixes** lets you continue
@@ -901,13 +910,13 @@ Choose **Review recommended profile** to return to
 Compliance, prepare the profile if needed, then choose **Scan host**.
 For an OpenSCAP recommendation,
 choose **Scan with recommended profile**. If the catalog lacks
-a matching profile for the chosen goal, choose **Review assessment setup**.
-Change the highlighted **Assessment goal** or select a compatible profile
+a matching profile for the chosen benchmark, choose **Review assessment setup**.
+Change the highlighted **Benchmark** or select a compatible profile
 manually. Reviewing setup does not run another probe or start a scan.
 
-The recommendation depends on the host release, installed tools and assessment goal.
+The recommendation depends on the host release, installed tools and benchmark.
 
-| Assessment goal | RHEL 9 | RHEL 10 | Ubuntu 24.04 LTS with OpenSCAP and Python 3 |
+| Benchmark | RHEL 9 | RHEL 10 | Ubuntu 24.04 LTS with OpenSCAP and Python 3 |
 |---|---|---|---|
 | CIS Linux | CIS Level 1 Server | CIS Level 1 Server | CIS Level 1 Server |
 | DISA STIG | RHEL 9 STIG with the Ansible-Lockdown role | DISA STIG | DISA STIG |

@@ -19,6 +19,7 @@ from kerkov.core.compliance.community_fixes import (
 )
 from kerkov.core.compliance.profile_sources import COMMIT_PATTERN, profile_catalog
 from kerkov.core.compliance.projects import ProfileProjects
+from kerkov.core.compliance.recommendation import BENCHMARKS, profile_goal
 from kerkov.core.compliance.scap_catalog import scap_catalog, scap_preset
 from kerkov.core.compliance.workflows import WorkflowRequest, WorkflowStore
 from kerkov.core.conversation_engine import OutputSink
@@ -158,9 +159,14 @@ async def _choose(
     default: Optional[str] = None,
     *,
     filter_hint: Optional[str] = None,
+    initial_count: Optional[int] = None,
 ) -> str:
     selected = await cli.input_manager.choose(
-        message, options, default=default, filter_hint=filter_hint
+        message,
+        options,
+        default=default,
+        filter_hint=filter_hint,
+        initial_count=initial_count,
     )
     if selected is None:
         raise SetupCancelled()
@@ -363,6 +369,37 @@ def _verified_project(root: Path, project: Dict[str, Any]) -> str:
     return str(current["profile"])
 
 
+async def _choose_benchmark(cli: "KerkovCLI", profiles: list[tuple[str, str]]) -> str:
+    """Offer short menus while keeping direct profile search one keystroke away."""
+    menu = {**BENCHMARKS, "other": "Other profiles"}
+    while True:
+        choice = await _choose(
+            cli,
+            "Benchmark",
+            [*menu.items(), *profiles],
+            filter_hint="Choose below or search all profiles",
+            initial_count=len(menu),
+        )
+        if choice not in menu:
+            return choice
+        matches = []
+        for key, label in profiles:
+            goal = profile_goal(key)
+            if choice == goal or (choice == "other" and goal not in BENCHMARKS):
+                matches.append((key, label))
+        selected = await _choose(
+            cli,
+            f"{menu[choice]} · choose a profile",
+            [*matches, ("back", "‹ Back to benchmarks")],
+            filter_hint="Filter by OS or profile",
+        )
+        if selected == "back":
+            continue
+        if selected not in dict(matches):
+            raise ValueError("The selected profile is unavailable. Run /assess again.")
+        return selected
+
+
 async def _choose_profile(
     cli: "KerkovCLI", action: str
 ) -> tuple[Optional[dict], Optional[dict], Optional[str]]:
@@ -395,9 +432,12 @@ async def _choose_profile(
                 for key, item in prepared.items()
             )
     profiles.append((CUSTOM, "Existing profile project (enter a path)"))
-    choice = await _choose(
-        cli, "Baseline", profiles, filter_hint="Filter by OS or benchmark"
-    )
+    if action == "assess":
+        choice = await _choose_benchmark(cli, profiles)
+    else:
+        choice = await _choose(
+            cli, "Baseline", profiles, filter_hint="Filter by OS or benchmark"
+        )
     baseline = next((b for b in baselines if b["id"] == choice), None)
     preset = presets.get(choice)
     if preset:

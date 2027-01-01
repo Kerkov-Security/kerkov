@@ -22,13 +22,15 @@ async def filtered_choice(
     options: list[tuple[str, AnyFormattedText]],
     default: Optional[str],
     hint: str,
+    initial_count: Optional[int] = None,
 ) -> Optional[str]:
     search = TextArea(prompt=f"{hint} › ", multiline=False)
     labels = [
         fragment_list_to_text(to_formatted_text(label)).casefold()
         for _, label in options
     ]
-    matches = options
+    initial = options[:initial_count]
+    matches = initial
     bindings = KeyBindings()
 
     def choices(focus: Optional[str]) -> RadioList[str] | Label:
@@ -54,11 +56,15 @@ async def filtered_choice(
     def _filter(buffer: Buffer) -> None:
         nonlocal matches, rows
         words = buffer.text.casefold().split()
-        matches = [
-            option
-            for option, label in zip(options, labels)
-            if all(word in label for word in words)
-        ]
+        matches = (
+            [
+                option
+                for option, label in zip(options, labels)
+                if all(word in label for word in words)
+            ]
+            if words
+            else initial
+        )
         rows = choices(None if words else default)
 
     search.buffer.on_text_changed += _filter
@@ -93,7 +99,7 @@ async def filtered_choice(
             search,
             DynamicContainer(lambda: rows),
             Label(
-                lambda: f"{len(matches)}/{len(options)} · ↑/↓ move · Enter select · Esc cancel"
+                lambda: f"{len(matches)}/{len(options) if search.text.strip() else len(initial)} · ↑/↓ move · Enter select · Esc cancel"
             ),
         ]
     )

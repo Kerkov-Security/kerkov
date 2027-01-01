@@ -271,6 +271,7 @@ class InputManager(InterruptHandle):
         *,
         default: Optional[str] = None,
         filter_hint: Optional[str] = None,
+        initial_count: Optional[int] = None,
     ) -> Optional[str]:
         """Select an option, optionally filtering the list as the operator types."""
 
@@ -285,7 +286,7 @@ class InputManager(InterruptHandle):
                 with self._prompting():
                     if filter_hint:
                         return await filtered_choice(
-                            message, options, default, filter_hint
+                            message, options, default, filter_hint, initial_count
                         )
                     return await ChoiceInput(
                         message=message,
