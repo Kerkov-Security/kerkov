@@ -973,8 +973,9 @@ controls, Kerkov can revalidate the cached release for that profile. This also
 applies when a new playbook has an unsupported structure. A scan using this
 fallback displays a warning and records the version it used. Kerkov remembers
 the incompatible release for up to six hours, then tries again on the next scan
-or import. Other profiles can still update. Without compatible content,
-preparation stops. Checksum errors, changed tags and downgrades from the
+or import. Other profiles can still update. If a first scan has no compatible
+content, preparation stops. Kerkov still reuses the verified release for other
+profiles during that interval. Checksum errors, changed tags and downgrades from the
 publisher also stop preparation.
 
 A new release can change the tasks behind a rule. Automatic selection checks

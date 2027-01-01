@@ -298,6 +298,26 @@ def test_incompatible_release_is_retried_after_refresh(tmp_path, github):
     assert len(github.requests) == 2
 
 
+def test_missing_first_profile_shares_discovery_without_claiming_compatibility(
+    tmp_path, github
+):
+    github.release = _create_mock_release(book=None)
+    with pytest.raises(ValueError, match="Missing SCAP release file"):
+        _resolve(tmp_path)
+    github.requests.clear()
+    with pytest.raises(ValueError, match="Missing SCAP release file"):
+        _resolve(tmp_path)
+    assert current_release(tmp_path, _PRESET.id) is None
+    assert not github.requests
+    other, offline = _resolve(tmp_path, preset=_OTHER)
+    assert other.upstream.version == "0.1.83" and not offline
+    assert not github.requests
+    _expire(tmp_path)
+    github.release = _create_mock_release("0.1.84")
+    restored, offline = _resolve(tmp_path)
+    assert restored.upstream.version == "0.1.84" and not offline
+
+
 def test_profile_fallback_requires_compatible_and_untampered_cache(tmp_path, github):
     old, _ = _resolve(tmp_path)
     _expire(tmp_path)

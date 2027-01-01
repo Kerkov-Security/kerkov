@@ -280,7 +280,7 @@ async def bind_release(
     saved: dict[str, Any] | None,
     bind: Callable[[ScapRelease, Path], Awaitable[_T]],
 ) -> tuple[_T, bool]:
-    """Bind a verified archive and publish its receipts only after profile validation."""
+    """Share verified discovery and remember only compatible releases per profile."""
     directory = release_cache(root)
     requested = None
     if saved is not None:
@@ -353,20 +353,26 @@ async def bind_release(
             and _fresh(unavailable)
         ):
             return await bind(previous, directory / f"{previous.sha256}.zip"), True
-        compatible = True
+
+        def remember_release() -> None:
+            if not known and not offline:
+                _save_receipt(versioned, release)
+            if refresh and not offline:
+                _save_receipt(pointer, release)
+
         try:
             result = await bind(release, archive)
         except ScapProfileUnavailable:
+            if requested:
+                raise
+            # The archive passed verification even if the first profile is absent.
+            remember_release()
             if previous is None or previous == release:
                 raise
             result = await bind(previous, directory / f"{previous.sha256}.zip")
-            compatible = False
             _save_receipt(unavailable, release)
-        # Discovery is shared. Only advance an individual profile after it binds.
-        if not known and not offline:
-            _save_receipt(versioned, release)
-        if refresh and not offline:
-            _save_receipt(pointer, release)
-        if not requested and compatible and previous != release:
+            return result, True
+        remember_release()
+        if not requested and previous != release:
             _save_receipt(_profile_receipt(directory, key), release)
-        return result, offline or not compatible
+        return result, offline
