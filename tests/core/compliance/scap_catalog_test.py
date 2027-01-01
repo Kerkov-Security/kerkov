@@ -1,10 +1,11 @@
 """Checks for the pinned OpenSCAP release cache."""
 
 import asyncio
+import errno
 import hashlib
 import io
-import sys
 import zipfile
+from contextlib import closing
 
 import httpx
 import pytest
@@ -24,9 +25,6 @@ def _create_mock_release(streams, playbooks):
     return archive.getvalue()
 
 
-@pytest.mark.skipif(
-    sys.platform == "win32", reason="Compliance controller requires POSIX"
-)
 def test_concurrent_profiles_share_one_release_and_cache_is_reverified(
     tmp_path, monkeypatch
 ):
@@ -89,6 +87,58 @@ def test_concurrent_profiles_share_one_release_and_cache_is_reverified(
         assert requests == [scap_catalog._ARCHIVE_URL] * 2
         assert not list(restored.parent.glob(".stage-*"))
         assert not list(restored.parent.glob("*.zip"))
+
+    asyncio.run(verify())
+
+
+def test_cancelled_cache_waiter_leaves_the_writer_and_cache_untouched(
+    tmp_path, monkeypatch
+):
+    preset = scap_catalog.scap_presets()[0]
+    directory = scap_catalog._scap_cache(tmp_path, preset.package)
+    directory.mkdir(parents=True)
+    lock = directory / "generations.lock"
+    contended = asyncio.Event()
+    is_busy = scap_catalog.is_lease_busy
+
+    def observe_contention(exc):
+        assert is_busy(exc)
+        contended.set()
+        return True
+
+    monkeypatch.setattr(scap_catalog, "is_lease_busy", observe_contention)
+
+    async def verify():
+        with closing(scap_catalog.FileLease(lock)):
+            waiter = asyncio.create_task(
+                scap_catalog.prepare_scap_preset(tmp_path, preset)
+            )
+            await asyncio.wait_for(contended.wait(), 3)
+            waiter.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await waiter
+            with pytest.raises(OSError) as busy:
+                scap_catalog.FileLease(lock)
+            assert is_busy(busy.value)
+        assert list(directory.iterdir()) == [lock]
+
+    asyncio.run(verify())
+
+
+def test_cache_open_denied_is_not_retried_as_lock_contention(tmp_path, monkeypatch):
+    def deny(path):
+        raise PermissionError(errno.EACCES, "access denied", str(path))
+
+    monkeypatch.setattr(scap_catalog, "FileLease", deny)
+
+    async def verify():
+        with pytest.raises(PermissionError, match="access denied"):
+            await asyncio.wait_for(
+                scap_catalog.prepare_scap_preset(
+                    tmp_path, scap_catalog.scap_presets()[0]
+                ),
+                2,
+            )
 
     asyncio.run(verify())
 

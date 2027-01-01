@@ -909,7 +909,9 @@ AlmaLinux 9 STIG, AlmaLinux 10 and Rocky Linux use the respective
 AppStream build (under 4 MB per RPM). Kerkov reads the RPM without installing
 it or running its scripts. It verifies the download, datastreams and playbooks
 against pinned SHA-256 digests and keeps separate caches under
-`COMPLIANCE_PROJECTS_DIR/scap/`. Subsequent scans reverify cached content.
+`COMPLIANCE_PROJECTS_DIR/scap/`. Concurrent requests for the same release
+share one download. A waiting request can be cancelled independently.
+Subsequent scans reverify cached content.
 Reassessment uses the original run's datastream snapshot. The approved
 OpenSCAP call checks the target distribution and requires the matching major
 version or Ubuntu 24.04 before staging the content. Ansible is required on
