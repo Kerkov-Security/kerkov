@@ -52,6 +52,16 @@ EVIDENCE_KEYS = {
     "remediation": "log_artifact",
 }
 SHORT_ID = 12
+INLINE_CONTROLS = 12
+
+
+def _endpoint(request: Dict[str, Any]) -> str:
+    scan = request.get("scan", {})
+    host = str(scan.get("host", ""))
+    port = scan.get("port")
+    if not port or port == 22:
+        return host
+    return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
 
 
 def status_text(status: str) -> Text:
@@ -83,7 +93,7 @@ def runs_table(records: List[Dict[str, Any]]) -> Table:
         table.add_row(
             record["id"][:SHORT_ID],
             str(request.get("action", "")),
-            Text(str(request.get("scan", {}).get("host", ""))),
+            Text(_endpoint(request)),
             Text(str(record.get("label", ""))),
             status_text(str(record.get("status", ""))),
             control_summary(record),
@@ -143,9 +153,9 @@ def _scap_review(record: Dict[str, Any]) -> Text:
         f" · {scan['user']}@{scan['host']}:{scan.get('port', 22)}",
         f"\n{len(selected)} selected out of {len(available)} eligible failed checks.",
     )
-    if fixes.get("automatic"):
+    if fixes.get("automatic") and len(available) > len(selected):
         review.append(
-            f"\nAutomatic fixes · {len(available)-len(selected)} other fixes require individual selection."
+            f"\nOther fixes available for individual selection · {len(available) - len(selected)}"
         )
     for fix in fixes.get("manual", []):
         review.append(
@@ -162,15 +172,19 @@ def _scap_review(record: Dict[str, Any]) -> Text:
             review.append(
                 f"\nPinned module · {module} {source['version']}", style="dim"
             )
+        scope = (
+            "Automatic fixes can update packages, files and audit settings."
+            if fixes.get("automatic")
+            else "Applying can change authentication, network and system settings."
+        )
         review.append(
-            "\nApplying can change authentication, network and system settings. "
-            "Kerkov checks the host again before applying and verifies afterward.",
+            f"\n{scope} Kerkov checks the host again before applying and verifies afterward.",
             style="yellow",
         )
     return review
 
 
-def run_view(record: Dict[str, Any]) -> RenderableType:
+def run_view(record: Dict[str, Any], *, compact: bool = False) -> RenderableType:
     """One run: outcome, stage progress, readiness, controls and evidence."""
     status = str(record.get("status", ""))
     request = record.get("request", {})
@@ -178,7 +192,7 @@ def run_view(record: Dict[str, Any]) -> RenderableType:
 
     heading = Text(STATUS_TITLES.get(status, status), style="bold")
     heading.stylize(STATUS_STYLES.get(status, ""))
-    heading.append(f" · {request.get('scan', {}).get('host', '')}", style="")
+    heading.append(f" · {_endpoint(request)}", style="")
     heading.append(f" · {record.get('label', '')}", style="")
     parts.append(heading)
     scap_preview = status == "previewed" and (record.get("plan") or {}).get(
@@ -223,8 +237,30 @@ def run_view(record: Dict[str, Any]) -> RenderableType:
             )
         )
     controls = record.get("controls") or []
-    if controls:
+    if (
+        compact
+        and len(controls) > INLINE_CONTROLS
+        and record.get("id")
+        and not record.get("persistence_error")
+    ):
+        parts.append(
+            Text.assemble(
+                "Review checks\n",
+                (f"/workflow compliance show {record['id']}", "bold"),
+            )
+        )
+    elif controls:
         parts.append(controls_table(controls))
+        if any(
+            (record.get(phase) or {}).get("controls_truncated")
+            for phase in ("before", "after")
+        ):
+            parts.append(
+                Text(
+                    "This table shows a subset of checks. See the saved evidence for the complete results.",
+                    style="yellow",
+                )
+            )
         parts.append(
             Text(
                 "An unassessed after column means verification has not been "

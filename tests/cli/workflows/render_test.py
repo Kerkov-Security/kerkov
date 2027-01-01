@@ -88,6 +88,24 @@ def test_record_strings_are_never_parsed_as_markup():
     assert "[red]Root[/red] login" in text
 
 
+def test_large_terminal_run_keeps_verification_and_offers_the_saved_checks():
+    record = _create_mock_projection(scap_verification=["New failures · 1"])
+    record["request"]["scan"]["port"] = 2222
+    record["controls"] *= 20
+    record["before"]["controls_truncated"] = True
+    summary = _render(run_view(record, compact=True))
+    assert "192.0.2.1:2222" in summary and "New failures · 1" in summary
+    assert "192.0.2.1:2222" in _render(runs_table([record]))
+    assert "ssh-2" not in summary and "2 passed · 0 failed" in summary
+    assert f"/workflow compliance show {record['id']}" in summary
+    details = _render(run_view(record))
+    assert "ssh-2" in details and "subset of checks" in details
+    assert "/workflow compliance show" not in details
+    record["persistence_error"] = "Storage failed"
+    unsaved = _render(run_view(record, compact=True))
+    assert "ssh-2" in unsaved and "/workflow compliance show" not in unsaved
+
+
 def test_run_view_shows_selected_and_new_failures_even_if_totals_are_equal():
     lines = [
         "Selected checks · 1 passed, 0 still failed, 0 unconfirmed.",

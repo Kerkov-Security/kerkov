@@ -445,11 +445,13 @@ def test_compliance_workflow_and_host_profiles_link_to_it(dashboard: Page):
     expect(page.locator("#compliance-host")).to_have_value("1")
 
 
+@pytest.mark.parametrize("width", [390, 1024, 1440])
 @pytest.mark.parametrize("from_profile", [True, False])
 def test_set_up_ssh_opens_the_selected_host_without_running_a_tool(
-    dashboard: Page, from_profile
+    dashboard: Page, width, from_profile
 ):
     page = dashboard
+    page.set_viewport_size({"width": width, "height": 900})
     open_profile(page)
     if from_profile:
         page.locator("#profile-ssh").click()
@@ -458,6 +460,7 @@ def test_set_up_ssh_opens_the_selected_host_without_running_a_tool(
         page.locator("#inventory-ssh").click()
     expect(page.locator("#compliance-host")).to_have_value("1")
     expect(page.get_by_role("textbox", name="SSH user")).to_be_focused()
+    expect(page.get_by_role("textbox", name="SSH user")).to_be_in_viewport()
     expect(page.get_by_role("textbox", name="SSH private key file")).to_be_visible()
     expect(page.get_by_role("textbox", name="Trusted known_hosts file")).to_be_visible()
     page.get_by_role("textbox", name="SSH user").fill("operator")

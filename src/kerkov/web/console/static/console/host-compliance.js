@@ -1578,9 +1578,9 @@ class HostCompliance {
     const selected = new Set(fixes.selected);
     const mode = fixes.automatic ? "Automatic fixes" : record.request.scap_rule_ids ? "Selected fixes" : "Available fixes";
     card.summary.append(this.node("p", "", `${mode} · ${selected.size} failed ${selected.size === 1 ? "check" : "checks"} · ${fixes.task_count} planned ${fixes.task_count === 1 ? "task" : "tasks"}.`));
-    if (fixes.automatic) {
+    if (fixes.automatic && fixes.available.length) {
       const remaining = fixes.available.length - selected.size;
-      const summary = remaining ? `${remaining} other fixes require individual selection.` : "All available fixes are included.";
+      const summary = remaining ? `Other fixes available for individual selection · ${remaining}` : "All available fixes are included.";
       card.summary.append(this.node("p", "compliance-caption", summary));
     }
     if (selected.size) {
@@ -1601,8 +1601,10 @@ class HostCompliance {
         planned.append(this.node("p", "compliance-caption", "Pinned Ansible modules · " + versions.join(", ")));
       }
       planned.append(ruleList);
-      card.summary.append(this.node("p", "compliance-caption",
-        "This preview uses saved evidence. Applying can change system, authentication, and network settings."), planned);
+      const scope = fixes.automatic
+        ? "Automatic fixes can update packages, files and audit settings."
+        : "Applying can change system, authentication, and network settings.";
+      card.summary.append(this.node("p", "compliance-caption", "This preview uses saved evidence. " + scope), planned);
     }
     if (fixes.manual.length) {
       const manual = this.node("details", "", "");

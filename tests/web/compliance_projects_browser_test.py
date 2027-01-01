@@ -29,9 +29,15 @@ URL = "https://github.com/dev-sec/linux-baseline"
 COMMIT = "a" * 40
 
 
-def test_sort_profiles_by_os_keeps_filters_and_numeric_release_order(dashboard: Page):
+@pytest.mark.parametrize("width", [390, 1024, 1440])
+def test_sort_profiles_by_os_keeps_filters_and_numeric_release_order(
+    dashboard: Page, width
+):
     page = dashboard
+    page.set_viewport_size({"width": width, "height": 900})
     open_compliance(page)
+    filters = page.locator(".compliance-profile-filters")
+    assert filters.evaluate("el => el.scrollWidth <= el.clientWidth")
     profiles = page.locator("#compliance-projects button:visible")
     names = profiles.locator("strong")
     default = names.all_text_contents()
@@ -60,12 +66,14 @@ def test_sort_profiles_by_os_keeps_filters_and_numeric_release_order(dashboard: 
     expect(page.locator("#compliance-projects [aria-pressed=true]")).to_have_count(0)
 
 
+@pytest.mark.parametrize("width", [390, 1440])
 @pytest.mark.parametrize(
     "scenario",
     [
         "run",
         "saved",
         "no eligible",
+        "manual only",
         "stop",
         "denied",
         "persistence",
@@ -75,8 +83,11 @@ def test_sort_profiles_by_os_keeps_filters_and_numeric_release_order(dashboard: 
         "unavailable",
     ],
 )
-def test_automatic_scap_continues_only_the_requested_preview(dashboard: Page, scenario):
+def test_automatic_scap_continues_only_the_requested_preview(
+    dashboard: Page, width, scenario
+):
     page = dashboard
+    page.set_viewport_size({"width": width, "height": 900})
     open_compliance(page)
     emit_access(page, [_create_mock_access()])
     record = saved_preview(page)
@@ -115,11 +126,14 @@ def test_automatic_scap_continues_only_the_requested_preview(dashboard: Page, sc
     automatic = page.get_by_role("button", name="Automatic fixes", exact=True)
     expect(automatic).to_have_class(re.compile("inventory-primary"))
     expect(automatic).to_have_accessible_description(re.compile("Tool approvals"))
+    assert automatic.evaluate(
+        "el => el.getBoundingClientRect().left >= 0 && el.getBoundingClientRect().right <= innerWidth"
+    )
     automatic.click()
     request = last_request(page, "compliance.run")["workflow_request"]
     assert request["action"] == "preview" and request["scap_selection"] == "automatic"
     assert request["scap_fixes_of"] == record["id"] and not request["scap_rule_ids"]
-    selected = [] if scenario == "no eligible" else ["first"]
+    selected = [] if scenario in {"no eligible", "manual only"} else ["first"]
     if scenario == "extra rule":
         selected.append("other")
     preview = {
@@ -157,7 +171,9 @@ def test_automatic_scap_continues_only_the_requested_preview(dashboard: Page, sc
             },
         },
     }
-    if scenario == "stop":
+    if scenario == "manual only":
+        preview["plan"]["scap_fixes"]["available"] = []
+    elif scenario == "stop":
         message_id = last_request(page, "compliance.run")["message_id"]
         emit_socket(
             page, "user.message.accepted", {"message_id": message_id, "stoppable": True}
@@ -175,6 +191,8 @@ def test_automatic_scap_continues_only_the_requested_preview(dashboard: Page, sc
     elif scenario == "unavailable":
         snapshot(page, [])
     finish(preview, stopped=scenario == "stop")
+    if scenario in {"manual only", "no eligible"}:
+        expect(page.get_by_text("All available fixes are included.")).to_have_count(0)
     if scenario not in ("run", "saved"):
         assert len(sent(page, "compliance.run")) == 3
         return

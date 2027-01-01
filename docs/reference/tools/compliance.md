@@ -124,7 +124,12 @@ Cinc scans and pinned community roles without a model call. The usual tool
 approvals still apply to each scan, change and verification. You can stop a
 run while it waits for approval or during tool execution.
 
-The CLI and TUI highlight the next command in **bold**. A failed assessment
+The CLI and TUI highlight the next command in **bold**. Large assessments
+show counts, verification outcomes and the command to review checks. Use
+`/workflow compliance show <run-id>` for the saved table. If the table
+shows a subset, open the listed evidence file for all checks. The run list
+includes nonstandard SSH ports to distinguish guests on one address.
+A failed assessment
 offers a restart when the saved profile is available. If checks need attention,
 review the evidence before using `/workflow compliance reassess <run-id>` to
 check the host again without applying fixes. A completed preview with a

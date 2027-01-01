@@ -505,7 +505,7 @@ async def start_run(
         cli._hold_queued_messages()
     record = run.projection()
     if continuing and record["status"] == "previewed":
-        cli.console.print(run_view(record))
+        cli.console.print(run_view(record, compact=True))
     else:
         await _show_run(cli, record)
     return record
@@ -844,8 +844,10 @@ def _next_command(label: str, command: str) -> Text:
     return Text.assemble(label, "\n", (command, "bold"))
 
 
-async def _show_run(cli: "KerkovCLI", record: Dict[str, Any]) -> None:
-    cli.console.print(run_view(record))
+async def _show_run(
+    cli: "KerkovCLI", record: Dict[str, Any], *, details: bool = False
+) -> None:
+    cli.console.print(run_view(record, compact=not details))
     status = record["status"]
     request = record["request"]
     action = request["action"]
@@ -929,9 +931,6 @@ async def _show_run(cli: "KerkovCLI", record: Dict[str, Any]) -> None:
                 f"/workflow compliance fix {run_id}",
             )
         )
-        cli.console.print(
-            _next_command("Review checks", f"/workflow compliance show {run_id}")
-        )
     cli.console.print(_next_command(label, command))
 
 
@@ -957,7 +956,7 @@ async def handle(
     if action == "show" and len(args) == 2:
         workspace = engagement_workspace()
         record = await asyncio.to_thread(load_run, workspace, args[1])
-        await _show_run(cli, merge_history([record])[0])
+        await _show_run(cli, merge_history([record])[0], details=True)
         return
 
     runs = {
