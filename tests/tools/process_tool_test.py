@@ -942,7 +942,8 @@ class ProcessToolInputTest(unittest.TestCase):
     def test_run_on_a_closed_terminal_types_nothing(self):
         pty = MagicMock()
         session = self._terminal_on(pty)
-        session.stdin.close()
+        # Unlike close(), this waits until the EOF has been typed.
+        asyncio.run(session.stdin.send(eof=True))
         pty.reset_mock()
 
         result = asyncio.run(self._call("run", text="id"))
