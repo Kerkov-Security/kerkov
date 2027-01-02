@@ -131,7 +131,7 @@ verbosity levels, catalog sizes or fixture names stop the comparison.
 The benchmark uses the Codex tool converter and the assembled instructions,
 including connection guidance when applicable. It isolates settings, uses fake
 keys and loads the eight bundled skills and seven profiles. It counts `end_turn` and the
-turn-completion policy, which every main turn carries. The simulated Windows host
+turn-completion policy of the default `auto` continuation. The simulated Windows host
 runs `cmd` without elevation and lacks `r2` and `sqlmap`.
 The script never runs an application tool or contacts a provider.
 

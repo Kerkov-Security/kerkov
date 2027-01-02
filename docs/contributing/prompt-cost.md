@@ -23,7 +23,13 @@ offline, needs no key and reads none of your settings, transcripts or credential
 
 The live benchmark resolves your configured provider and saved credentials before
 switching to a temporary home. Missing usage or cache measurements appear as
-`unknown` in the table and `null` in JSON. A mean requires data for every run.
+`unknown` in the table and `null` in JSON. A mean requires data for every run. A request
+that fails has no usage, so its run's totals are unknown even when the task completes.
+
+A task counts as completed only if the tools it asks for succeeded. The code scans also
+need the requested folder, and the resumed one needs its second scan after the resume.
+The long session needs a saved compaction, then the second SBOM and vulnerability check,
+and a last answer given without opening a file.
 
 Token counts use `o200k_base` over the Codex Responses request shape. Use them to
 compare revisions, not to predict a bill: providers add their own framing. The
@@ -48,8 +54,9 @@ Measured offline with `scripts/benchmark_prompt.py`. No MCP server is connected.
 | `analysis` agent limited to `read` and `recall` | 971 | 805 | 805 | 879 |
 
 The first three columns compare one change against `34cdeefc`. They leave out three
-things every main turn carries: `end_turn`, the turn-completion policy and the
-`kerkov-help` skill. The last column counts them, at `d8908f55`.
+things a main turn carries by default: `end_turn`, the turn-completion policy and the
+`kerkov-help` skill. The last column counts them, at `d8908f55`. A session set to
+`/continuation step` has no `end_turn` and a policy of its own, which is not measured here.
 
 [#588](https://github.com/Kerkov-Security/kerkov/issues/588) set out to bring an
 ordinary conversation from about 13,100 tokens to between 5,000 and 6,000. The Purple
@@ -80,15 +87,22 @@ whether an unmarked reply ends the turn.
 | JavaScript page | 57,022 | 34,157 | −40% | 33,322 | 4.7 → 5.7 | 0.0 | 17 → 19 |
 | Long skill with a required middle step | 55,113 | 21,206 | −62% | 16,283 | 4.0 → 3.0 | 0.0 | 21 → 13 |
 | Specialist tool on a later turn, used twice | 155,641 | 125,527 | −19% | 122,007 | 12.3 → 17.7 | 2.7 | 56 → 59 |
-| Specialist tool, then resumed and used again | 69,994 | 57,334 | −18% | 54,944 | 5.7 → 8.3 | 1.3 | 26 → 33 |
+| Specialist tool, then resumed and used again | 69,994 | unknown | unknown | unknown | 5.7 → 8.3 | 1.3 | 26 → 33 |
 | Eight turns, compacted | 396,518 | 329,376 | −17% | 299,759 | 25.3 → 30.7 | 3.7 | 120 → 136 |
 | One `recon` agent's own run | 26,275 | 18,739 | −29% | 15,031 | 4.3 → 4.0 | 0.0 | 16 → 18 |
 
 Every run in the table completed its task, and none after the change made an invalid
 call. Two baseline runs of the compacted session hit a provider timeout and were
-repeated. Two things blur the row for the resumed scan. In its baseline, the second canned
-result named the wrong folder. After the change, the account's usage limit refused the
-last check in two runs, so the mean is about 5,000 tokens too low.
+repeated. In the resumed scan, the account's usage limit refused the last check in two of
+the three runs after the change, so the mean is unknown. The run that reported everything
+used 54,651 tokens.
+
+These runs predate the completion rules above, so their logs were checked against them
+afterwards. The required tools succeeded in every run, and each long session saved a
+compaction before its second check and recovered the last answer with `recall`. The logs
+record no targets, only the size of each result. After the change, that shows the resumed
+turn scanned the worker folder and no other scan did. It cannot confirm the folder of a
+baseline scan, an SBOM or a vulnerability check.
 
 - **Resume.** The first request after a resume carried about 7,300 tokens against 12,600,
   with 96% read from cache. The loaded tool was still there.

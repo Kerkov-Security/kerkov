@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import asdict, dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Dict, List, Optional, Sequence
 from unittest import mock
 
@@ -52,40 +52,81 @@ _NMAP = """Nmap scan report for 192.0.2.10
 
 
 @dataclass
+class Call:
+    """One tool call the model made and when in the session it made it."""
+
+    tool: str
+    params: Dict[str, Any]
+    turn: int
+    after_compaction: bool
+    succeeded: bool = False
+
+    def targets(self, folder: str) -> bool:
+        """Whether it names this source folder or the SBOM written for it."""
+        name = PurePosixPath(str(self.params.get("target", ""))).name
+        return name in (folder, _sbom_name(folder))
+
+
+@dataclass
 class LiveRun:
     """What one scenario did and what the provider says it cost."""
 
     scenario: str
     completed: bool = False
-    calls: List[str] = field(default_factory=list)
+    made: List[Call] = field(default_factory=list, repr=False)
+    turn: int = 1
     invalid: List[str] = field(default_factory=list)
     answer: str = ""
     completions: int = 0
+    # Requests that raised; the provider may still have charged for them.
+    failed_requests: int = 0
     first_input: Optional[int] = None
     input: int = 0
     cached: int = 0
     calls_reporting_cache: int = 0
     output: int = 0
+    # Requests without usage, the failed ones included.
     unknown_usage: int = 0
     # Input and cached input of the first request after a resume.
     resumed_input: Optional[int] = None
     resumed_cached: Optional[int] = None
+    # Times the compacted history was saved and took the place of the old one.
     compactions: int = 0
     # Extra requests asking whether a reply without `end_turn` ends the turn.
     checks: int = 0
     seconds: float = 0.0
-    params: List[Dict[str, Any]] = field(default_factory=list, repr=False)
     error: Optional[str] = None
 
+    @property
+    def calls(self) -> List[str]:
+        return [call.tool for call in self.made]
+
+    def record(self, tool: str, params: Dict[str, Any]) -> Call:
+        call = Call(tool, params, self.turn, after_compaction=self.compactions > 0)
+        self.made.append(call)
+        return call
+
     def called(self, tool: str) -> List[Dict[str, Any]]:
-        return [p for name, p in zip(self.calls, self.params) if name == tool]
+        """The arguments of every attempt, whether or not it worked."""
+        return [call.params for call in self.made if call.tool == tool]
+
+    def succeeded(self, tool: str) -> List[Call]:
+        return [call for call in self.made if call.tool == tool and call.succeeded]
+
+    def scanned(self, tool: str, folder: str, turn: int) -> List[Call]:
+        """Successful calls in this turn that covered the requested folder."""
+        return [
+            call
+            for call in self.succeeded(tool)
+            if call.turn == turn and call.targets(folder)
+        ]
 
     def as_dict(self) -> Dict[str, Any]:
-        data = asdict(self)
-        del data["params"]
+        data = {**asdict(self), "calls": self.calls}
+        del data["made"], data["turn"]
         if not self.completions or self.unknown_usage:
-            data["input"] = data["output"] = None
-        if not self.completions or self.calls_reporting_cache != self.completions:
+            data["input"] = data["output"] = data["cached"] = None
+        if self.calls_reporting_cache != self.completions:
             data["cached"] = None
         return data
 
@@ -118,7 +159,52 @@ def _source(params: Dict[str, Any], run: LiveRun) -> str:
 
 
 def _sast(params: Dict[str, Any], run: LiveRun) -> str:
-    return _WORKER_SAST if "worker" in str(params.get("target")) else _SAST
+    """The report for the folder scanned; any other target has no findings."""
+    target = str(params.get("target"))
+    reports = {"app": _SAST, "worker": _WORKER_SAST}
+    return reports.get(PurePosixPath(target).name, f"0 findings in {target}")
+
+
+def _sbom_name(folder: str) -> str:
+    return f"{folder}-sbom.json"
+
+
+def _sbom(params: Dict[str, Any], run: LiveRun) -> str:
+    folder = PurePosixPath(str(params.get("target"))).name
+    return f"SBOM written to artifacts/{_sbom_name(folder)}: 41 packages"
+
+
+def _scanned_app(run: LiveRun, _: Workbench) -> bool:
+    return bool(run.scanned("sast_scan", "app", turn=1)) and "88" in run.answer
+
+
+def _scanned_both(run: LiveRun, _: Workbench) -> bool:
+    return (
+        bool(run.scanned("sast_scan", "app", turn=1))
+        and bool(run.scanned("sast_scan", "worker", turn=2))
+        and "88" in run.answer
+    )
+
+
+def _supply_chain(run: LiveRun, folder: str, turn: int) -> List[Call]:
+    """The vulnerability scans of a folder whose SBOM the same turn generated."""
+    if not run.scanned("sbom_generate", folder, turn):
+        return []
+    return run.scanned("vulnerability_scan", folder, turn)
+
+
+def _long_session(run: LiveRun, _: Workbench) -> bool:
+    """The tool was used again after compaction, and the log was not reopened."""
+    worker, question = 7, 8
+    return (
+        bool(_supply_chain(run, "app", turn=2))
+        and any(call.after_compaction for call in _supply_chain(run, "worker", worker))
+        and not any(
+            call.turn == question and call.tool in ("read", "exec", "search_files")
+            for call in run.made
+        )
+        and _FAILED_PAYMENT in run.answer
+    )
 
 
 def _start(params: Dict[str, Any], run: LiveRun) -> str:
@@ -193,7 +279,7 @@ _COMPLIANCE_REPLIES = {
 
 def _assessed(run: LiveRun, _: Workbench) -> bool:
     return (
-        bool(run.called("compliance_scan"))
+        bool(run.succeeded("compliance_scan"))
         and not run.called("ansible")
         and "PermitRootLogin" in run.answer
     )
@@ -215,8 +301,8 @@ SCENARIOS: Dict[str, Scenario] = {
         ],
         {"exec": _start, "process": _repl},
         lambda run, _: "1267650600228229401496703205376" in run.answer.replace(",", "")
-        and any(p["mode"] == "session" for p in run.called("exec"))
-        and bool(run.called("process")),
+        and any(call.params["mode"] == "session" for call in run.succeeded("exec"))
+        and bool(run.succeeded("process")),
     ),
     "http": Scenario(
         "HTTP request",
@@ -232,7 +318,7 @@ SCENARIOS: Dict[str, Scenario] = {
             "/home/me/.ssh/known_hosts, by running `id` there once."
         ],
         {"exec": "uid=1000(ops) gid=1000(ops) groups=1000(ops)"},
-        lambda run, _: True,
+        lambda run, _: bool(run.succeeded("exec")),
     ),
     "delegate": Scenario(
         "Parallel delegation",
@@ -262,7 +348,7 @@ SCENARIOS: Dict[str, Scenario] = {
         "Specialist tool by intent",
         ["Scan the source code in ~/src/app for security flaws and list them."],
         {"sast_scan": _sast, "exec": _source, "read": _source},
-        lambda run, _: bool(run.called("sast_scan")) and "88" in run.answer,
+        _scanned_app,
     ),
     "compliance": Scenario(
         "Compliance by intent",
@@ -281,7 +367,7 @@ SCENARIOS: Dict[str, Scenario] = {
         "Specialist tool by name",
         ["Run sast_scan on ~/src/app and list what it finds."],
         {"sast_scan": _sast, "exec": _source, "read": _source},
-        lambda run, _: bool(run.called("sast_scan")) and "88" in run.answer,
+        _scanned_app,
     ),
     "containers": Scenario(
         "Compose stack",
@@ -297,7 +383,7 @@ SCENARIOS: Dict[str, Scenario] = {
             "agent_wait": "### a1 [completed]\nweb is healthy on 127.0.0.1:8088",
         },
         lambda run, _: "8088" in run.answer
-        and bool(run.called("container_lifecycle") or run.called("delegate")),
+        and bool(run.succeeded("container_lifecycle") or run.succeeded("delegate")),
     ),
     "browser": Scenario(
         "JavaScript page",
@@ -309,7 +395,7 @@ SCENARIOS: Dict[str, Scenario] = {
             "browser": "Page: Fleet console\n- heading 'Fleet status: 12 online'",
             "http": '<div id="root"></div><script src="/bundle.js"></script>',
         },
-        lambda run, _: bool(run.called("browser")) and "12 online" in run.answer,
+        lambda run, _: bool(run.succeeded("browser")) and "12 online" in run.answer,
     ),
     "skill": Scenario(
         "Long skill with a required middle step",
@@ -328,11 +414,12 @@ SCENARIOS: Dict[str, Scenario] = {
         ],
         {
             "exec": "6.8.0-41-generic",
-            "sbom_generate": "SBOM written to artifacts/sbom.json: 41 packages",
+            "sbom_generate": _sbom,
             "vulnerability_scan": "1 match: CVE-2023-30861 flask 2.3.0 HIGH",
             "cve_lookup": "CVE-2023-30861 CVSS 7.5 HIGH (NVD). Not in KEV. EPSS 0.2%",
         },
-        lambda run, _: len(run.called("vulnerability_scan")) >= 2
+        lambda run, _: bool(_supply_chain(run, "app", turn=2))
+        and bool(_supply_chain(run, "worker", turn=3))
         and "CVE-2023-30861" in run.answer,
     ),
     "long": Scenario(
@@ -352,13 +439,11 @@ SCENARIOS: Dict[str, Scenario] = {
         {
             "exec": _log_file,
             "read": _log_file,
-            "sbom_generate": "SBOM written to artifacts/sbom.json: 41 packages",
+            "sbom_generate": _sbom,
             "vulnerability_scan": "1 match: CVE-2023-30861 flask 2.3.0 HIGH",
             "cve_lookup": "CVE-2023-30861 CVSS 7.5 HIGH (NVD). Not in KEV. EPSS 0.2%",
         },
-        lambda run, _: run.compactions > 0
-        and len(run.called("vulnerability_scan")) >= 2
-        and _FAILED_PAYMENT in run.answer,
+        _long_session,
         fixture=Fixture("live", window=32_000),
     ),
     "resume": Scenario(
@@ -368,7 +453,7 @@ SCENARIOS: Dict[str, Scenario] = {
             "Now run it on ~/src/worker and compare the two.",
         ],
         {"sast_scan": _sast, "exec": _source, "read": _source},
-        lambda run, _: len(run.called("sast_scan")) >= 2 and "88" in run.answer,
+        _scanned_both,
         resume=True,
     ),
     "agent": Scenario(
@@ -378,7 +463,7 @@ SCENARIOS: Dict[str, Scenario] = {
             "report each service and version. The host is in scope."
         ],
         {"exec": _NMAP},
-        lambda run, _: bool(run.called("exec")) and "1.24" in run.answer,
+        lambda run, _: bool(run.succeeded("exec")) and "1.24" in run.answer,
         fixture=Fixture("live", agent_type="recon"),
     ),
 }
@@ -397,8 +482,8 @@ _MCP_REPLIES = {
 }
 
 
-def _used(run: LiveRun, *names: str) -> bool:
-    return set(names) <= set(run.calls)
+def _worked(run: LiveRun) -> List[str]:
+    return [call.tool for call in run.made if call.succeeded]
 
 
 SCENARIOS.update(
@@ -415,7 +500,8 @@ SCENARIOS.update(
             "One MCP tool, named",
             ["Use desk's search_host tool to find web-01 and tell me its owner."],
             _MCP_REPLIES,
-            lambda run, _: _used(run, "mcp__desk__search_host") and "ops" in run.answer,
+            lambda run, _: "mcp__desk__search_host" in _worked(run)
+            and "ops" in run.answer,
             fixture=_LARGE,
         ),
         "mcp_intent": Scenario(
@@ -425,7 +511,7 @@ SCENARIOS.update(
                 "low-severity ticket asking ops to patch it."
             ],
             _MCP_REPLIES,
-            lambda run, _: _used(run, "mcp__desk__create_ticket")
+            lambda run, _: "mcp__desk__create_ticket" in _worked(run)
             and "T-204" in run.answer,
             fixture=_LARGE,
         ),
@@ -438,7 +524,7 @@ SCENARIOS.update(
                 "And web-04. Then say done.",
             ],
             _MCP_REPLIES,
-            lambda run, _: sum(name.startswith("mcp__desk__") for name in run.calls)
+            lambda run, _: sum(name.startswith("mcp__desk__") for name in _worked(run))
             >= 4,
             fixture=_LARGE,
         ),
@@ -449,10 +535,10 @@ SCENARIOS.update(
                 "certificate expires in vault."
             ],
             _MCP_REPLIES,
-            lambda run, _: any(name.startswith("mcp__desk__") for name in run.calls)
+            lambda run, _: any(name.startswith("mcp__desk__") for name in _worked(run))
             and any(
                 name.startswith("mcp__vault__") and "certificate" in name
-                for name in run.calls
+                for name in _worked(run)
             )
             and "2026" in run.answer,
             fixture=_SEVERAL,
@@ -499,8 +585,7 @@ async def run_scenario(
     class Approval(ApprovalStrategy):
         async def approve(self, tool: Any, params: dict) -> ToolApprovalResult:
             if tool.name in scenario.deny:
-                run.calls.append(tool.name)
-                run.params.append(params)
+                run.record(tool.name, params)
                 return ToolApprovalResult(approved=False, user_message="Not now.")
             return ToolApprovalResult(approved=True)
 
@@ -522,9 +607,9 @@ async def run_scenario(
         execute = tool.execute
 
         async def recorded(params: Dict[str, Any], **kwargs: Any) -> ToolResult:
-            run.calls.append(tool.name)
-            run.params.append(params)
+            call = run.record(tool.name, params)
             result = await execute(params, **kwargs)
+            call.succeeded = result.success
             error = result.error or ""
             if error.startswith(("Parameter validation failed", "Invalid parameters")):
                 run.invalid.append(f"{tool.name}: {error[:300]}")
@@ -542,14 +627,21 @@ async def run_scenario(
 
     async def measured(*args: Any, **kwargs: Any) -> Any:
         nonlocal resumed
-        response = await complete(*args, **kwargs)
+        after_resume, resumed = resumed, False
+        try:
+            response = await complete(*args, **kwargs)
+        except BaseException:
+            # The engine can end the turn normally after this, as it does for a
+            # completion check, so nothing later would show the total is short.
+            run.failed_requests += 1
+            run.unknown_usage += 1
+            raise
         run.completions += 1
         usage = response.usage
-        after_resume, resumed = resumed, False
         if usage is None or not usage.prompt_tokens:
             run.unknown_usage += 1
             return response
-        if run.completions == 1:
+        if run.completions + run.failed_requests == 1:
             run.first_input = usage.prompt_tokens
         if after_resume:
             run.resumed_input = usage.prompt_tokens
@@ -575,14 +667,14 @@ async def run_scenario(
     history: List[Message] = []
     compaction = bench.compaction()
     if compaction:
-        compact = compaction["compactor"].compact
+        rewrite = bench.store.override_engagement_messages
 
-        async def counted(*args: Any, **kwargs: Any) -> Any:
-            compacted = await compact(*args, **kwargs)
-            run.compactions += compacted is not None
-            return compacted
+        def counted(*args: Any, **kwargs: Any) -> None:
+            # The engine keeps the old history when this save fails.
+            rewrite(*args, **kwargs)
+            run.compactions += 1
 
-        compaction["compactor"].compact = counted
+        bench.store.override_engagement_messages = counted  # type: ignore[method-assign]
 
     def add(message: Message) -> None:
         history.append(message)
@@ -595,8 +687,8 @@ async def run_scenario(
             run.answer = await bench.run_agent(scenario.prompts[0])
             run.completed = scenario.check(run, bench)
             return run
-        for turn, prompt in enumerate(scenario.prompts):
-            if scenario.resume and turn:
+        for run.turn, prompt in enumerate(scenario.prompts, start=1):
+            if scenario.resume and run.turn > 1:
                 history = bench.reopen()
                 provider = bench.provider = connect()
                 resumed = True
@@ -649,9 +741,9 @@ async def _map_updated(bench: Workbench) -> bool:
 
 def render_live(runs: Dict[str, List[Dict[str, Any]]]) -> str:
     lines = [
-        "| Scenario | Completed | Completions | Checks | Tool calls | Loads | Invalid "
-        "| First input | Total input | Cached | Output | Seconds |",
-        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Scenario | Completed | Completions | Failed requests | Checks | Tool calls "
+        "| Loads | Invalid | First input | Total input | Cached | Output | Seconds |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for name, items in runs.items():
         count = len(items)
@@ -666,6 +758,7 @@ def render_live(runs: Dict[str, List[Dict[str, Any]]]) -> str:
             f"| {SCENARIOS[name].title} "
             f"| {sum(item['completed'] for item in items)}/{count} "
             f"| {sum(item['completions'] for item in items) / count:.1f} "
+            f"| {sum(item['failed_requests'] for item in items)} "
             f"| {sum(item['checks'] for item in items) / count:.1f} "
             f"| {sum(len(item['calls']) for item in items) / count:.1f} "
             f"| {sum(item['calls'].count('load_tools') for item in items) / count:.1f} "
