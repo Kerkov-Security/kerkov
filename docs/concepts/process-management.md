@@ -170,13 +170,17 @@ Abstract interface for writing to a process's stdin:
 ```python
 class AdapterStdin(ABC):
     def write(self, data: str) -> bool: ...
-    async def send(self, *parts: str, clears_line: bool = False) -> bool: ...
+    async def send(
+        self, *parts: str, clears_line: bool = False, eof: bool = False
+    ) -> bool: ...
     def close(self) -> None: ...
 ```
 
 Both adapters implement this — `ChildAdapterStdin` wraps an `asyncio.StreamWriter`, while `PtyAdapterStdin` wraps `PtyProcess.write()`. `write` and `send` return `False` when the input was not accepted.
 
-The process tool uses `send`, which keeps its parts together and in order. Writing to a terminal blocks while its program is not reading, so the PTY version in `pty_stdin.py` types from a daemon thread, one call at a time. Cancelling a `send` cannot stop a write in progress, but no later part is typed. Text it left at the prompt sets `holds_unsent_text`, and further input, even if already queued, is refused until something is sent with `clears_line`: `submit`, or `send_keys` with only `C-c` or Enter. After a failed write the PTY input stays closed, because part of the text may already have arrived.
+The process tool uses `send`, which keeps its parts and any end-of-file together and in order. Writing to a terminal blocks while its program is not reading, so the PTY version in `pty_stdin.py` keeps a queue and types from one daemon thread, which also sends the end-of-file. Cancelling a queued `send` removes it. Cancelling one that is being typed cannot stop the write in progress, but no later part is typed. Text it left at the prompt sets `holds_unsent_text`. Everything already queued is then refused, an Enter included, and so is later input until something is sent with `clears_line`: `submit`, or `send_keys` with only `C-c` or Enter. After a failed write the PTY input stays closed, because part of the text may already have arrived.
+
+The pipe version reports a pipe the child has closed as not accepted. If the pipe is full, `send` waits up to two seconds for the child to read; after that the data stays buffered and the call succeeds.
 
 #### `ProcessAdapter` (ABC)
 

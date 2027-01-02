@@ -68,22 +68,30 @@ class RunExit:
 class AdapterStdin(ABC):
     """Protocol for writing to a managed process's stdin."""
 
-    # A cancelled `send` left text that the next input would be joined to.
-    holds_unsent_text: bool = False
+    @property
+    def holds_unsent_text(self) -> bool:
+        """Whether a cancelled `send` left text the next input would be joined to."""
+        return False
 
     @abstractmethod
     def write(self, data: str) -> bool:
         """Write string data to the process stdin; False if it was not accepted."""
         raise NotImplementedError()
 
-    async def send(self, *parts: str, clears_line: bool = False) -> bool:
-        """Write the parts in order; False as soon as one is not accepted.
+    async def send(
+        self, *parts: str, clears_line: bool = False, eof: bool = False
+    ) -> bool:
+        """Write the parts, then any `eof`; False as soon as one is not accepted.
 
         No other `send` lands between them. While `holds_unsent_text` is set,
         only input that `clears_line` is accepted. An adapter whose `write` can
         block overrides this to keep it off the event loop.
         """
-        return all(self.write(part) for part in parts)
+        if not all(self.write(part) for part in parts):
+            return False
+        if eof:
+            self.close()
+        return True
 
     @abstractmethod
     def close(self) -> None:

@@ -62,19 +62,19 @@ class PtyAdapterStdinTest(unittest.TestCase):
 
         assert stdin.write("hello") is False
 
-    def test_close_sends_ctrl_d(self):
+    def test_send_types_ctrl_d_as_eof(self):
         pty = _create_mock_pty()
         stdin = PtyAdapterStdin(pty)
 
-        stdin.close()
+        assert asyncio.run(stdin.send(eof=True)) is True
 
         pty.write.assert_called_once_with(b"\x04")
 
-    def test_close_is_idempotent(self):
+    def test_close_after_an_eof_sends_no_other(self):
         pty = _create_mock_pty()
         stdin = PtyAdapterStdin(pty)
 
-        stdin.close()
+        asyncio.run(stdin.send(eof=True))
         pty.write.reset_mock()
         stdin.close()
 
@@ -84,18 +84,18 @@ class PtyAdapterStdinTest(unittest.TestCase):
         pty = _create_mock_pty()
         stdin = PtyAdapterStdin(pty)
 
-        stdin.close()
+        asyncio.run(stdin.send(eof=True))
         pty.write.reset_mock()
         assert stdin.write("foo") is False
 
         pty.write.assert_not_called()
 
-    def test_close_suppresses_eof_error(self):
+    def test_a_failed_eof_is_reported(self):
         pty = _create_mock_pty()
         pty.write.side_effect = EOFError("eof")
         stdin = PtyAdapterStdin(pty)
 
-        stdin.close()  # should not raise
+        assert asyncio.run(stdin.send(eof=True)) is False
 
 
 class PtyAdapterTest(unittest.TestCase):

@@ -20,6 +20,7 @@ from kerkov.core.session.approval_rules import (
     ApprovalRule,
     ApprovalRulesEngine,
     default_approvals_source,
+    exact_allow_rule,
     parse_rules,
 )
 from kerkov.tools.base_tool import ToolParams
@@ -307,12 +308,18 @@ class TerminalInputApprovalTest(unittest.TestCase):
         helper, tool = _create_helper(engine), ProcessTool(registry=registry)
         self.assertTrue(self._approve(helper, tool, self.RUN).approved)
 
-        (deny,) = parse_rules(
+        (written,) = parse_rules(
             [{"deny": "process({'action': 'poll', 'session_id': 's1'})"}]
         )
-        engine.add_session_rule(deny)
+        exact = exact_allow_rule(tool, {"action": "poll", "session_id": "s1"})
+        assert exact is not None
+        for deny in (written, exact.model_copy(update={"action": "deny"})):
+            with self.subTest(deny=deny.params):
+                engine.clear_session_rules()
+                engine.add_session_rule(_allow_rule("process", action="run"))
+                engine.add_session_rule(deny)
+                self.assertTrue(self._approve(helper, tool, self.RUN).denied_by_rule)
 
-        self.assertTrue(self._approve(helper, tool, self.RUN).denied_by_rule)
         self.assertEqual(session.stdin.mock_calls, [])
         self.assertEqual(registry.drain_display(session), "pending notice")
 

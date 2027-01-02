@@ -37,6 +37,7 @@ def _create_mock_writer() -> MagicMock:
     mock.write = MagicMock()
     mock.close = MagicMock()
     mock.drain = AsyncMock()
+    mock.is_closing.return_value = False
     return mock
 
 
@@ -63,6 +64,73 @@ class ChildAdapterStdinTest(unittest.TestCase):
         stdin = ChildAdapterStdin(writer)
 
         assert stdin.write("hello") is False
+
+    def test_a_pipe_the_child_closed_accepts_nothing(self):
+        writer = _create_mock_writer()
+        writer.is_closing.return_value = True
+        stdin = ChildAdapterStdin(writer)
+
+        assert stdin.write("hello") is False
+        assert asyncio.run(stdin.send("hello")) is False
+
+        writer.write.assert_not_called()
+
+    def test_a_write_that_disconnects_the_pipe_is_reported(self):
+        """asyncio handles the error itself, so `write` returns normally."""
+        writer = _create_mock_writer()
+
+        def write(_data: bytes) -> None:
+            writer.is_closing.return_value = True
+
+        writer.write.side_effect = write
+
+        assert ChildAdapterStdin(writer).write("hello") is False
+
+    def test_send_reports_a_pipe_that_breaks_while_flushing(self):
+        for eof in (False, True):
+            with self.subTest(eof=eof):
+                writer = _create_mock_writer()
+                writer.drain.side_effect = ConnectionResetError("lost")
+                stdin = ChildAdapterStdin(writer)
+
+                assert asyncio.run(stdin.send("hello", eof=eof)) is False
+
+    def test_send_does_not_wait_for_a_child_that_never_reads(self):
+        writer = _create_mock_writer()
+
+        async def drain() -> None:
+            await asyncio.sleep(60)
+
+        writer.drain.side_effect = drain
+        stdin = ChildAdapterStdin(writer)
+        started_at = time.monotonic()
+
+        with patch("kerkov.core.process.child_adapter.PIPE_FLUSH_TIMEOUT_S", 0.05):
+            assert asyncio.run(stdin.send("hello")) is True
+
+        assert time.monotonic() - started_at < 5
+
+    def test_nothing_is_written_between_the_data_and_its_eof(self):
+        writer = _create_mock_writer()
+        stdin = ChildAdapterStdin(writer)
+
+        async def scenario() -> list[bool]:
+            flushing, flushed = asyncio.Event(), asyncio.Event()
+
+            async def drain() -> None:
+                flushing.set()
+                await flushed.wait()
+
+            writer.drain.side_effect = drain
+            last = asyncio.create_task(stdin.send("last", eof=True))
+            await flushing.wait()
+            late = await stdin.send("late")
+            flushed.set()
+            return [await last, late]
+
+        assert asyncio.run(scenario()) == [True, False]
+        writer.write.assert_called_once_with(b"last")
+        writer.close.assert_called_once()
 
     def test_close_closes_writer(self):
         writer = _create_mock_writer()

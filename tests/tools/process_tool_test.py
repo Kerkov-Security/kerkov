@@ -11,7 +11,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from kerkov.core.cancellable_task import InterruptedByUser, run_cancellable
-from kerkov.core.process.adapter_interface import AdapterStdin
+from kerkov.core.process.adapter_interface import (
+    AdapterStdin,
+    RunExit,
+    TerminationReason,
+)
 from kerkov.core.process.pty_adapter import PtyAdapterStdin
 from kerkov.core.process.screen_renderer import TerminalScreen
 from kerkov.core.process.session_registry import ProcessSession, SessionRegistry
@@ -421,6 +425,15 @@ class ProcessToolLogTest(unittest.TestCase):
         result = asyncio.run(self.tool.run(params))
         assert result.success is True
         assert "no output yet" in result.output
+
+    def test_log_reports_how_a_finished_session_ended(self):
+        s = _create_session(session_id="lf02")
+        self.tool.registry.add_session(s)
+        self.tool.registry.mark_exited(s, None, None, "failed")
+
+        params = ProcessToolParams(action="log", session_id="lf02")
+        result = asyncio.run(self.tool.run(params))
+        assert result.metadata["status"] == "failed"
 
     def test_log_finished_session(self):
         s = _create_session(session_id="lf01")
@@ -1035,6 +1048,57 @@ class ProcessToolInputTest(unittest.TestCase):
 
                 assert pty.typed == ["first", key, "third", "\r"]
 
+    def test_an_enter_queued_before_stop_does_not_submit_the_stopped_text(self):
+        for action, arguments in (("submit", {}), ("send_keys", {"keys": ["Enter"]})):
+            with self.subTest(action=action):
+                self.registry.delete_session("term01")
+                pty = _StallingPty()
+                self._terminal_on(pty)
+
+                async def scenario() -> None:
+                    interrupt = asyncio.Event()
+                    run = asyncio.create_task(
+                        run_cancellable(self._call("run", text="one"), interrupt)
+                    )
+                    while not pty.started.is_set():
+                        await asyncio.sleep(0.01)
+                    queued = asyncio.create_task(self._call(action, **arguments))
+                    await asyncio.sleep(0.05)
+                    interrupt.set()
+                    with pytest.raises(InterruptedByUser):
+                        await run
+                    pty.release.set()
+
+                    refused = await queued
+                    assert refused.success is False
+                    assert "left unsent text" in refused.error
+                    assert pty.typed == ["one"]
+                    assert (await self._call(action, **arguments)).success is True
+
+                asyncio.run(scenario())
+
+                assert pty.typed == ["one", "\r"]
+
+    def test_queued_input_cannot_overtake_an_eof(self):
+        pty = _StallingPty()
+        self._terminal_on(pty)
+
+        async def scenario() -> list[ToolResult]:
+            write = asyncio.create_task(self._call("write", data="one", eof=True))
+            while not pty.started.is_set():
+                await asyncio.sleep(0.01)
+            run = asyncio.create_task(self._call("run", text="two"))
+            await asyncio.sleep(0.05)
+            pty.release.set()
+            return [await write, await run]
+
+        write, run = asyncio.run(scenario())
+
+        assert write.success is True
+        assert run.success is False
+        assert "stopped accepting input" in run.error
+        assert pty.typed == ["one", "\x04"]
+
     def test_concurrent_input_does_not_split_a_run(self):
         pty = _StallingPty()
         self._terminal_on(pty)
@@ -1052,30 +1116,41 @@ class ProcessToolInputTest(unittest.TestCase):
 
         assert pty.typed == ["id", "\r", "whoami"]
 
-    def test_a_failed_background_wait_is_never_reported_as_code_zero(self):
-        session = _create_terminal_session(self.registry, (0, "id\r\n"))
-        managed_run = MagicMock(wait=AsyncMock(side_effect=RuntimeError("lost")))
-        exec_tool = ExecTool(
-            execution_enabled=True, registry=self.registry, supervisor=MagicMock()
-        )
+    def test_an_unknown_exit_is_never_reported_as_a_success(self):
+        # A PTY watcher that loses the exit code returns neither code nor signal.
+        unknown = RunExit(TerminationReason.EXIT, None, None, 1.0, "", "", False)
+        for name, wait in (
+            ("raised", AsyncMock(side_effect=RuntimeError("lost"))),
+            ("returned", AsyncMock(return_value=unknown)),
+        ):
+            with self.subTest(name):
+                self.registry.delete_session("term01")
+                session = _create_terminal_session(self.registry, (0, "id\r\n"))
+                exec_tool = ExecTool(
+                    execution_enabled=True,
+                    registry=self.registry,
+                    supervisor=MagicMock(),
+                )
 
-        async def scenario():
-            run = asyncio.create_task(
-                self._call("run", text="id", timeout=MAX_POLL_WAIT_MS)
-            )
-            await asyncio.sleep(0.1)
-            await exec_tool._finalize_background_run(
-                self.registry, session, managed_run
-            )
-            return await run, await self._call("poll")
+                async def scenario():
+                    run = asyncio.create_task(
+                        self._call("run", text="id", timeout=MAX_POLL_WAIT_MS)
+                    )
+                    await asyncio.sleep(0.1)
+                    await exec_tool._finalize_background_run(
+                        self.registry, session, MagicMock(wait=wait)
+                    )
+                    return await run, await self._call("poll")
 
-        run, poll = asyncio.run(scenario())
+                run, poll = asyncio.run(scenario())
 
-        for result in (run, poll):
-            assert "Process exited with an unknown status." in result.output
-            assert "code 0" not in result.output
-            assert result.metadata["status"] == "failed"
-            assert result.metadata["exit_code"] is None
+                finished = self.registry.get_finished_session("term01")
+                assert (finished.status, finished.exit_code) == ("failed", None)
+                for result in (run, poll):
+                    assert "Process exited with an unknown status." in result.output
+                    assert "code 0" not in result.output
+                    assert result.metadata["status"] == "failed"
+                    assert result.metadata["exit_code"] is None
 
     def test_run_and_poll_report_the_recorded_ending(self):
         for code, signal, status, ending in (
@@ -1158,5 +1233,55 @@ def test_run_drives_a_real_terminal(steps, tmp_path: Path) -> None:
                 assert time.monotonic() - begun < 15
         finally:
             await supervisor.shutdown()
+
+    asyncio.run(scenario())
+
+
+_CLOSED_STDIN_PROGRAM = """
+import os, time
+os.close(0)
+print("closed", flush=True)
+time.sleep(60)
+"""
+
+
+def test_write_reports_a_pipe_that_a_real_child_closed(tmp_path: Path) -> None:
+    program = tmp_path / "closed.py"
+    program.write_text(_CLOSED_STDIN_PROGRAM, encoding="utf-8")
+    registry, supervisor = SessionRegistry(job_ttl_s=60), ProcessSupervisor()
+    tool = ProcessTool(registry=registry, supervisor=supervisor)
+
+    async def scenario() -> None:
+        closed = asyncio.Event()
+
+        def on_stdout(chunk: str) -> None:
+            if "closed" in chunk:
+                closed.set()
+
+        # The shell would hold the pipe's read end open as well.
+        with patch(
+            "kerkov.core.process.child_adapter._create_subprocess",
+            lambda argv, command, shell, kwargs: asyncio.create_subprocess_exec(
+                sys.executable, str(program), **kwargs
+            ),
+        ):
+            managed = await supervisor.spawn(
+                command="ignored", mode="child", run_id="pipe01", on_stdout=on_stdout
+            )
+        session = _create_session(session_id="pipe01")
+        session.stdin = managed.stdin
+        registry.add_session(session)
+        wait = asyncio.create_task(managed.wait())
+        try:
+            await asyncio.wait_for(closed.wait(), 30)
+            for _ in range(3):
+                result = await tool.run(
+                    ProcessToolParams(action="write", session_id="pipe01", data="one")
+                )
+                assert result.success is False
+                assert "stopped accepting input" in result.error
+        finally:
+            await supervisor.shutdown()
+            await wait
 
     asyncio.run(scenario())

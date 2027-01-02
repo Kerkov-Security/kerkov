@@ -207,9 +207,9 @@ connects. Text sent earlier still runs once the shell is ready, but the first
 `run` can return at the prompt, and its output then arrives with the next call.
 
 If you stop `run` or `paste` while the terminal is still taking the text, some of it
-can be left at the prompt without Enter. Further input to that session then returns an
-error until the text is cleared with `send_keys` `C-c`, on its own, or sent with
-`submit`.
+can be left at the prompt without Enter. Input that was already waiting, and any sent
+later, then returns an error until the text is cleared with a new `send_keys` `C-c`, on
+its own, or sent with a new `submit`.
 
 A shell that prints no prompt, such as a raw reverse shell behind `nc`, always
 waits for the timeout, so give those a short one. So does `poll` on a daemon,
@@ -240,8 +240,8 @@ would be worse than the alternative.
 
 `list` returns a table of sessions with `running_count` and `finished_count` in
 metadata. `run`, `poll` and `log` return output text with `status` and
-`session_id`. When a process ends without reporting a code, `run` and `poll` say its
-status is unknown and leave `exit_code` empty.
+`session_id`. When a process ends without reporting a code, its `status` is `failed`, and
+`run` and `poll` say the exit status is unknown and leave `exit_code` empty.
 `kill` reports `status: "killed"`.
 
 `log` tails by default, and **only** by default: with `limit` unset and `offset`

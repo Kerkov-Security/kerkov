@@ -139,19 +139,26 @@ class WindowsPtyAdapterStdinTest(unittest.TestCase):
 
                 assert stdin.write("hello") is False
 
-    def test_close_sends_eof(self):
+    def test_send_types_an_eof(self):
         pty = _create_mock_pty()
         stdin = WindowsPtyAdapterStdin(pty)
 
-        stdin.close()
+        assert asyncio.run(stdin.send(eof=True)) is True
 
         pty.sendeof.assert_called_once()
 
-    def test_close_is_idempotent(self):
+    def test_a_failed_eof_is_reported(self):
+        pty = _create_mock_pty()
+        pty.sendeof.side_effect = WinptyError("closed")
+        stdin = WindowsPtyAdapterStdin(pty)
+
+        assert asyncio.run(stdin.send(eof=True)) is False
+
+    def test_close_after_an_eof_sends_no_other(self):
         pty = _create_mock_pty()
         stdin = WindowsPtyAdapterStdin(pty)
 
-        stdin.close()
+        asyncio.run(stdin.send(eof=True))
         pty.sendeof.reset_mock()
         stdin.close()
 
@@ -161,7 +168,7 @@ class WindowsPtyAdapterStdinTest(unittest.TestCase):
         pty = _create_mock_pty()
         stdin = WindowsPtyAdapterStdin(pty)
 
-        stdin.close()
+        asyncio.run(stdin.send(eof=True))
         pty.write.reset_mock()
         assert stdin.write("foo") is False
 

@@ -535,4 +535,4 @@ def _background_status_from_exit(run_exit: RunExit) -> str:
         return "killed"
     if run_exit.reason != TerminationReason.EXIT:
         return "failed"
-    return "completed" if (run_exit.exit_code or 0) == 0 else "failed"
+    return "completed" if run_exit.exit_code == 0 else "failed"

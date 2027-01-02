@@ -41,6 +41,12 @@ _WAIT_STEP_SECONDS = 0.05
 STILL_RUNNING = "Process still running."
 
 _INPUT_PARAMS = ("text", "data", "literal", "keys", "hex_bytes")
+# The actions `run` performs, with the parameters each takes from it.
+_RUN_STEPS = {
+    "paste": {"session_id", "text", "bracketed"},
+    "submit": {"session_id"},
+    "poll": {"session_id", "timeout"},
+}
 # C-c and Enter: the keys that leave no typed text at any prompt.
 _LINE_CLEARING_KEYS = "\x03\r"
 
@@ -135,7 +141,10 @@ class ProcessTool(BaseTool):
         """`run` pastes, submits and polls, so denying any of them must stop it."""
         if params.get("action") != "run":
             return []
-        return [{**params, "action": action} for action in ("paste", "submit", "poll")]
+        return [
+            {"action": action, **{k: v for k, v in params.items() if k in names}}
+            for action, names in _RUN_STEPS.items()
+        ]
 
     def validate_params(self, params: ProcessToolParams) -> Optional[str]:
         valid_actions = {
@@ -388,14 +397,13 @@ class ProcessTool(BaseTool):
                 f"{total_lines} lines; pass offset/limit to page]"
             )
 
-        is_exited = runningSession.exited if runningSession else True
         session = runningSession or finishedSession
 
         return ToolResult(
             success=True,
             output=_with_incomplete_note(text + tail_note, session.output_incomplete),
             metadata={
-                "status": "completed" if is_exited else "running",
+                "status": "running" if runningSession else finishedSession.status,
                 "session_id": sid,
                 "total_lines": total_lines,
                 "truncated": session.truncated,
@@ -404,12 +412,16 @@ class ProcessTool(BaseTool):
         )
 
     async def _type(
-        self, session: ProcessSession, *parts: str, clears_line: bool = False
+        self,
+        session: ProcessSession,
+        *parts: str,
+        clears_line: bool = False,
+        eof: bool = False,
     ) -> Optional[ToolResult]:
         """Send input in order; return an error if the session did not accept it all."""
         stdin = session.stdin
         assert stdin is not None
-        if await stdin.send(*parts, clears_line=clears_line):
+        if await stdin.send(*parts, clears_line=clears_line, eof=eof):
             return None
         if stdin.holds_unsent_text:
             error = (
@@ -433,15 +445,11 @@ class ProcessTool(BaseTool):
         if result is not None:
             return result
 
-        assert session is not None and session.stdin is not None
-        stdin = session.stdin
+        assert session is not None
         data = params.data or ""
-        rejected = await self._type(session, data)
+        rejected = await self._type(session, data, eof=params.eof)
         if rejected is not None:
             return rejected
-
-        if params.eof:
-            stdin.close()
 
         return ToolResult(
             success=True,

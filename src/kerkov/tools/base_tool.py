@@ -167,7 +167,10 @@ class BaseTool(ABC):
         pass
 
     def implied_calls(self, params: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Calls to this tool that `params` also performs; denying one denies it."""
+        """Calls to this tool that `params` also performs; denying one denies it.
+
+        Return each as it would be sent on its own: omitted params get defaults.
+        """
         return []
 
     @abstractmethod

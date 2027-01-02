@@ -15,6 +15,7 @@ class _FakeTerminal(PtyStdin):
     def __init__(self) -> None:
         super().__init__()
         self.typed: list[str] = []
+        self.eof_fails = False
         self.release = threading.Event()
         self.release.set()
 
@@ -27,9 +28,22 @@ class _FakeTerminal(PtyStdin):
         self.typed.append(data)
         return True
 
-    def _send_eof(self) -> None:
+    def _write_eof(self) -> bool:
         assert self.release.wait(10)
+        if self.eof_fails:
+            return False
         self.typed.append("EOF")
+        return True
+
+
+def _typist_threads() -> list[threading.Thread]:
+    return [t for t in threading.enumerate() if t.name == "kerkov-pty-input"]
+
+
+def _wait_for_typists() -> None:
+    for thread in _typist_threads():
+        thread.join(10)
+        assert not thread.is_alive()
 
 
 def test_send_types_the_parts_in_order() -> None:
@@ -103,6 +117,130 @@ def test_text_left_by_a_cancelled_send_is_not_joined_to_the_next() -> None:
     assert terminal.typed == ["left", "\x03", "next", "\r"]
 
 
+def test_an_enter_queued_before_the_stop_does_not_submit_the_text_it_left() -> None:
+    terminal = _FakeTerminal()
+    terminal.release.clear()
+
+    async def scenario() -> None:
+        stopped = asyncio.create_task(terminal.send("left", "\r"))
+        await asyncio.sleep(0.05)
+        before = asyncio.create_task(terminal.send("\r", clears_line=True))
+        await asyncio.sleep(0.05)
+        stopped.cancel()
+        await asyncio.gather(stopped, return_exceptions=True)
+        # The terminal is still stalled, so this waits behind both.
+        after = asyncio.create_task(terminal.send("\r", clears_line=True))
+        await asyncio.sleep(0.05)
+        terminal.release.set()
+
+        assert await before is False
+        assert await after is True
+
+    asyncio.run(scenario())
+
+    assert terminal.typed == ["left", "\r"]
+
+
+def test_cancelled_input_does_not_wait_behind_a_blocked_write() -> None:
+    _wait_for_typists()
+    terminal = _FakeTerminal()
+    terminal.release.clear()
+
+    async def scenario() -> None:
+        first = asyncio.create_task(terminal.send("first", "\r"))
+        await asyncio.sleep(0.05)
+        for _ in range(8):
+            queued = asyncio.create_task(terminal.send("never", "\r"))
+            await asyncio.sleep(0.01)
+            queued.cancel()
+            await asyncio.gather(queued, return_exceptions=True)
+        assert len(_typist_threads()) == 1
+        assert not terminal._waiting
+        terminal.release.set()
+        assert await first is True
+        assert await terminal.send("last") is True
+
+    asyncio.run(scenario())
+    _wait_for_typists()
+
+    assert terminal.typed == ["first", "\r", "last"]
+
+
+def test_queued_input_cannot_land_between_a_write_and_its_eof() -> None:
+    terminal = _FakeTerminal()
+    terminal.release.clear()
+
+    async def scenario() -> None:
+        write = asyncio.create_task(terminal.send("one", eof=True))
+        await asyncio.sleep(0.05)
+        queued = asyncio.create_task(terminal.send("two", "\r"))
+        await asyncio.sleep(0.05)
+        terminal.release.set()
+        assert await asyncio.gather(write, queued) == [True, False]
+
+    asyncio.run(scenario())
+
+    assert terminal.typed == ["one", "EOF"]
+
+
+def test_a_write_stopped_before_its_eof_sends_none() -> None:
+    terminal = _FakeTerminal()
+    terminal.release.clear()
+
+    async def scenario() -> None:
+        write = asyncio.create_task(terminal.send("one", eof=True))
+        await asyncio.sleep(0.05)
+        write.cancel()
+        await asyncio.gather(write, return_exceptions=True)
+        terminal.release.set()
+        assert await terminal.send("\x03", clears_line=True) is True
+
+    asyncio.run(scenario())
+
+    assert terminal.typed == ["one", "\x03"]
+
+
+def test_a_failed_eof_is_reported() -> None:
+    terminal = _FakeTerminal()
+    terminal.eof_fails = True
+
+    assert asyncio.run(terminal.send("one", eof=True)) is False
+    assert asyncio.run(terminal.send("two")) is False
+
+    assert terminal.typed == ["one"]
+
+
+def test_a_stopped_terminal_that_then_fails_does_not_ask_to_be_cleared() -> None:
+    terminal = _FakeTerminal()
+    terminal.release.clear()
+
+    async def scenario() -> None:
+        stopped = asyncio.create_task(terminal.send("left", "\r"))
+        await asyncio.sleep(0.05)
+        stopped.cancel()
+        await asyncio.gather(stopped, return_exceptions=True)
+        terminal.release.set()
+        assert await terminal.send("broken", clears_line=True) is False
+
+    asyncio.run(scenario())
+
+    assert not terminal.holds_unsent_text
+
+
+def test_closing_a_stalled_terminal_does_not_block() -> None:
+    terminal = _FakeTerminal()
+    terminal.release.clear()
+
+    started = time.monotonic()
+    terminal.close()
+    assert time.monotonic() - started < 1
+    assert terminal.write("more") is False
+
+    terminal.release.set()
+    _wait_for_typists()
+    assert terminal.typed == ["EOF"]
+
+
 def test_closing_behind_a_stalled_write_does_not_block() -> None:
     terminal = _FakeTerminal()
     terminal.release.clear()
@@ -117,7 +255,5 @@ def test_closing_behind_a_stalled_write_does_not_block() -> None:
         return await stalled
 
     assert asyncio.run(scenario()) is False
-    deadline = time.monotonic() + 5
-    while "EOF" not in terminal.typed and time.monotonic() < deadline:
-        time.sleep(0.01)
+    _wait_for_typists()
     assert terminal.typed == ["text", "EOF"]

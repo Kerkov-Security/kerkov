@@ -30,6 +30,10 @@ from kerkov.core.process.shell_wrap import resolve_shell, shell_wrap
 # ends open indefinitely, in which case the readers never see EOF.
 READER_DRAIN_TIMEOUT_S = 0.25
 
+# How long a send waits for a full pipe. Bounded because a child may never read
+# its stdin; the data then stays buffered and still arrives if it does.
+PIPE_FLUSH_TIMEOUT_S = 2.0
+
 
 def _spawn_kwargs() -> dict[str, Any]:
     """Platform flags that detach the child for group/tree termination."""
@@ -64,21 +68,50 @@ class ChildAdapterStdin(AdapterStdin):
         self._closed = False
 
     def write(self, data: str) -> bool:
-        if self._closed:
+        # asyncio silently drops data written after the child closed its end.
+        if self._closed or self._writer.is_closing():
             return False
         try:
             self._writer.write(data.encode("utf-8"))
-        except (OSError, ConnectionResetError):
+        except OSError:
             return False
-        return True
+        return not self._writer.is_closing()
+
+    async def send(
+        self, *parts: str, clears_line: bool = False, eof: bool = False
+    ) -> bool:
+        if not all(self.write(part) for part in parts):
+            return False
+        if not eof:
+            return await self._flush()
+        # Refuse other input while the data ahead of the EOF is flushed.
+        self._closed = True
+        try:
+            return await self._flush()
+        finally:
+            self._close_writer()
+
+    async def _flush(self) -> bool:
+        """Wait, bounded, for room in the pipe; False if it has disconnected."""
+        try:
+            async with asyncio.timeout(PIPE_FLUSH_TIMEOUT_S):
+                await self._writer.drain()
+        except TimeoutError:
+            pass
+        except OSError:
+            return False
+        return not self._writer.is_closing()
 
     def close(self) -> None:
         if self._closed:
             return
         self._closed = True
+        self._close_writer()
+
+    def _close_writer(self) -> None:
         try:
             self._writer.close()
-        except (OSError, ConnectionResetError):
+        except OSError:
             pass
 
 

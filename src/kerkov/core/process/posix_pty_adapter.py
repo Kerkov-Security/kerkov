@@ -47,12 +47,8 @@ class PosixPtyAdapterStdin(PtyStdin):
             return False
         return True
 
-    def _send_eof(self) -> None:
-        try:
-            self._pty.write(b"\x04")
-        except (OSError, EOFError):
-            # EOF/OS errors are expected if the PTY has already exited.
-            pass
+    def _write_eof(self) -> bool:
+        return self._write_terminal("\x04")
 
 
 class PosixPtyAdapter(ProcessAdapter):

@@ -736,6 +736,27 @@ class ProcessRunApprovalTest(unittest.TestCase):
         self.assertEqual(self._evaluate(allow_run, other_session), "allow")
         self.assertIsNone(self._evaluate({"deny": "process({'action': 'kill'})"}))
 
+    def test_an_exact_rule_switched_to_deny_also_denies_run(self):
+        """An exact rule pins the defaults of a direct call, which has no text."""
+        tool = ProcessTool()
+        for action in ("poll", "submit"):
+            with self.subTest(action=action):
+                direct = {"action": action, "session_id": "s1"}
+                rule = exact_allow_rule(tool, direct)
+                assert rule is not None
+                engine = ApprovalRulesEngine()
+                engine.add_session_rule(
+                    ApprovalRule(
+                        action="allow", tool="process", params={"action": "run"}
+                    )
+                )
+                engine.add_session_rule(rule.model_copy(update={"action": "deny"}))
+
+                self.assertEqual(engine.evaluate_call(tool, direct), "deny")
+                self.assertEqual(engine.evaluate_call(tool, self.RUN), "deny")
+                other = {**self.RUN, "session_id": "s2"}
+                self.assertEqual(engine.evaluate_call(tool, other), "allow")
+
 
 class BroadRuleBoundaryTest(unittest.TestCase):
     """The origin rung must not leak past the host it was granted for."""

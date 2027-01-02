@@ -474,12 +474,16 @@ class ApprovalRulesEngine:
         A call that fails validation is evaluated as sent; it will not run.
         A deny for any call this one implies denies it; an allow does not carry over.
         """
-        filled = with_param_defaults(tool, params)
-        call = params if filled is None else filled
-        for implied in tool.implied_calls(call):
-            if self.evaluate(tool.name, implied) == "deny":
+        for implied in tool.implied_calls(params):
+            if self._evaluate_filled(tool, implied) == "deny":
                 return "deny"
-        return self.evaluate(tool.name, call)
+        return self._evaluate_filled(tool, params)
+
+    def _evaluate_filled(
+        self, tool: "BaseTool", params: Dict[str, Any]
+    ) -> Optional[RuleAction]:
+        filled = with_param_defaults(tool, params)
+        return self.evaluate(tool.name, params if filled is None else filled)
 
     def evaluate(self, tool_name: str, params: Dict[str, Any]) -> Optional[RuleAction]:
         """Return ``'allow'``, ``'deny'``, or ``None`` (no match — caller should prompt).

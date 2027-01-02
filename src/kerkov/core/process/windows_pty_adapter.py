@@ -61,12 +61,12 @@ class WindowsPtyAdapterStdin(PtyStdin):
             return False
         return True
 
-    def _send_eof(self) -> None:
+    def _write_eof(self) -> bool:
         try:
             self._pty.sendeof()
-        except Exception:
-            # Closing is best-effort; the PTY may already be gone during shutdown.
-            pass
+        except (OSError, EOFError, WinptyError):
+            return False
+        return True
 
 
 class WindowsPtyAdapter(ProcessAdapter):
