@@ -1,10 +1,18 @@
 """Verify automatic OpenSCAP fixes preserve the workflow's SSH access."""
 
+import subprocess
+import sys
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 import yaml
 
+from kerkov.core.automation.ansible import (
+    ansible_binary,
+    command_environment,
+    load_summary,
+)
 from kerkov.core.compliance.review import ReviewEvidence
 from kerkov.core.compliance.scap_fixes import (
     _apt_package_task,
@@ -432,12 +440,29 @@ def test_service_prerequisite_only_for_selected_restarts(tmp_path, os_id):
         "name": "initscripts-service",
         "state": "present",
     }
-    assert rest == tasks
+    assert plan["task_count"] == len(rest) + 2
+    for i, event in enumerate(("faillock", "lastlog")):
+        first, second, restart, restore = rest[4 * i : 4 * i + 4]
+        assert [first, second] == tasks[3 * i : 3 * i + 2]
+        assert restart == {**tasks[3 * i + 2], "register": f"kerkov_{event}_restart"}
+        assert restore["ansible.builtin.file"] == {
+            "path": "/etc/audit/audit.rules",
+            "state": "file",
+            "follow": False,
+            "mode": "go-rwx",
+        }
+        assert restore["when"] == [
+            f"{restart['register']} is changed",
+            f"auditctl_{event}_update_result is not skipped",
+        ]
+    assert rest[-1] == tasks[-1]
     assert [entry["tasks"] for entry in plan["available"]] == [
-        [facts["name"], install["name"], *(step["name"] for step in tasks[:3])],
-        [facts["name"], install["name"], *(step["name"] for step in tasks[3:6])],
+        [facts["name"], install["name"], *(step["name"] for step in rest[:4])],
+        [facts["name"], install["name"], *(step["name"] for step in rest[4:8])],
         [rules[-1]],
     ]
+    plan_scap_fixes(**params, selected=[prefix + rules[1]])
+    assert yaml.safe_load(dest.read_bytes())[0]["tasks"] == [facts, install, *rest[4:8]]
 
 
 @pytest.mark.parametrize(
@@ -498,6 +523,58 @@ def test_audit_restart_requires_the_expected_audit_files(tmp_path, step, field):
     preview = plan_scap_fixes(**params, selected=None, automatic=True)
     assert not preview["selected"] and not preview["automatic_candidates"]
     assert not params["destination"].exists()
+    plan_scap_fixes(**params, selected=[preview["available"][0]["id"]])
+    assert yaml.safe_load(params["destination"].read_bytes())[0]["tasks"][2:] == tasks
+
+
+@pytest.mark.parametrize("os_id, major", [("rhel", 10), ("debian", 12), ("rhel", None)])
+def test_audit_restart_permissions_only_on_el9(tmp_path, os_id, major):
+    params, tasks = _audit_tasks(
+        tmp_path, os_id, major, ["audit_rules_login_events_lastlog"], restart=True
+    )
+    plan_scap_fixes(**params, selected=None, automatic=True)
+    assert yaml.safe_load(params["destination"].read_bytes())[0]["tasks"] == tasks
+
+
+def test_el9_login_fix_survives_audit_rule_regeneration(tmp_path: Path):
+    """Simulate augenrules regenerating the combined file at 0640 on restart."""
+    binary = ansible_binary()
+    if not binary or sys.platform == "win32":
+        pytest.skip("optional POSIX Ansible installation is unavailable")
+    params, _ = _audit_tasks(
+        tmp_path, "rocky", 9, ["audit_rules_login_events_faillock"], restart=True
+    )
+    plan_scap_fixes(**params, selected=None, automatic=True)
+    play = yaml.safe_load(params["destination"].read_bytes())[0]
+    play.update(gather_facts=False, become=False, connection="local")
+    play["vars"] = {
+        "ansible_facts": {"packages": {"audit": {}}},
+        "faillock_audit_rules": [{"rule": "fixture", "regex": "^fixture$"}],
+    }
+    # Drop package setup and substitute a local file operation for the restart.
+    play["tasks"] = play["tasks"][2:]
+    for task in play["tasks"]:
+        if task.pop("ansible.builtin.command", None):
+            task["ansible.builtin.file"] = {"path": "audit.rules", "mode": "0640"}
+        options = task.get("ansible.builtin.lineinfile") or task["ansible.builtin.file"]
+        options["path"] = str(tmp_path / Path(options["path"]).name)
+
+    fixture = tmp_path / "fixture.yml"
+    fixture.write_text(yaml.safe_dump([play]))
+    inventory = tmp_path / "hosts.ini"
+    inventory.write_text("selected_asset\n")
+    for expected_changes in (4, 0):
+        result = subprocess.run(
+            [binary, "-i", str(inventory), str(fixture)],
+            cwd=tmp_path,
+            env=command_environment(tmp_path),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert (tmp_path / "audit.rules").stat().st_mode & 0o777 == 0o600
+        assert load_summary(tmp_path, 1)["totals"]["changed"] == expected_changes
 
 
 def test_audit_guard_does_not_authorize_restarts_for_another_rule(tmp_path):

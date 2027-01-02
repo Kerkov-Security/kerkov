@@ -464,6 +464,35 @@ def _automatic_group(rule_id: str, group: list[tuple[int, dict[str, Any]]]) -> b
     return True
 
 
+def _el9_login_tasks(
+    event: str, group: list[tuple[int, dict[str, Any]]]
+) -> list[tuple[int, dict[str, Any]]]:
+    # On EL 9, augenrules can rebuild the combined file as 0640 during
+    # restart. That undoes the reviewed 0600 write and triggers a second restart.
+    result = []
+    for index, task in group:
+        if task.get("ansible.builtin.command") != _AUDIT_RESTART:
+            result.append((index, task))
+            continue
+        restart = f"kerkov_{event}_restart"
+        result.append((index, {**task, "register": restart}))
+        restrict = {
+            "name": f"Restore audit.rules permissions after restarting auditd for {event}",
+            "ansible.builtin.file": {
+                "path": "/etc/audit/audit.rules",
+                "state": "file",
+                "follow": False,
+                "mode": "go-rwx",
+            },
+            "when": [
+                f"{restart} is changed",
+                f"auditctl_{event}_update_result is not skipped",
+            ],
+        }
+        result.append((index, restrict))
+    return result
+
+
 def validated_scap_play(pinned_playbook: bytes) -> dict[str, Any]:
     """Require the known profile play format before publishing or selecting tasks."""
     try:
@@ -575,7 +604,7 @@ def plan_scap_fixes(
                 }
             )
         else:
-            task_names = [task["name"] for _, task in groups[rule_id]]
+            suffix = rule_id.removeprefix(_RULE_PREFIX)
             if (
                 os_id in {"rhel", "almalinux", "rocky"}
                 and os_major == 9
@@ -585,8 +614,13 @@ def plan_scap_fixes(
                 )
             ):
                 restart_audit.add(rule_id)
+                if rule_id in eligible:
+                    groups[rule_id] = _el9_login_tasks(
+                        _AUDIT_RESTART_EVENTS[suffix], groups[rule_id]
+                    )
+            task_names = [task["name"] for _, task in groups[rule_id]]
+            if rule_id in restart_audit:
                 task_names[:0] = [_RPM_FACTS_TASK["name"], _AUDIT_SERVICE_TASK["name"]]
-            suffix = rule_id.removeprefix(_RULE_PREFIX)
             if (install_loader and suffix.startswith(_AUDIT_WATCHES)) or (
                 os_id in {"debian", "ubuntu"} and suffix in _APT_AUDIT_PACKAGES
             ):
@@ -613,8 +647,10 @@ def plan_scap_fixes(
     if selection & restart_audit:
         tasks.extend([_RPM_FACTS_TASK, _AUDIT_SERVICE_TASK])
     if selection:
+        # An EL 9 permission task shares the restart's index and must stay after it.
         ordered = sorted(
-            [*shared_facts, *(item for rule in selection for item in groups[rule])]
+            [*shared_facts, *(item for rule in selection for item in groups[rule])],
+            key=lambda item: item[0],
         )
         tasks.extend(task for _, task in ordered)
         if selection & audit_packages:
