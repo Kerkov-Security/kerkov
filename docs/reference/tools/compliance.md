@@ -980,9 +980,20 @@ publisher also stop preparation.
 
 A new release can change the tasks behind a rule. Automatic selection checks
 the task groups, including nested tasks, for known modules, directives and
-commands in addition to checking the rule IDs and disruption tags. Unexpected
-implementations require individual review. Treat the upstream publisher as
-a source of executable code and review the planned changes before approval.
+commands in addition to checking the rule IDs and disruption tags. For
+example, automatic permission fixes can set modes on files and directories.
+Tasks that touch timestamps require individual review. An automatic auditd
+restart requires a matching audit rule change in `/etc/audit/rules.d/logins.rules`
+or `/etc/audit/audit.rules`. On RHEL 9, AlmaLinux 9 and Rocky Linux 9, the
+restart can regenerate the combined rules file with group read access.
+For these reviewed login rules the plan removes group and other access from
+the combined file after a restart, preserving the requested permissions
+without triggering another restart on the next run.
+
+Apply reassesses the host before running a saved plan. If a selected check
+already passes, the plan stops before remediation. Use the latest scan to
+select any remaining fixes. Treat the upstream publisher as a source of
+executable code and review the planned changes before approval.
 
 The release and file digests belong to the saved assessment. Preview, Apply,
 verification and **Rescan saved profile** reuse that release, even after an

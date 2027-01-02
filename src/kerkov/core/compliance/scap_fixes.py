@@ -63,7 +63,6 @@ _AUTOMATIC_MODULES = {
     "ansible.builtin.apt",
     "ansible.builtin.copy",
     "ansible.builtin.debug",
-    "ansible.builtin.file",
     "ansible.builtin.find",
     "ansible.builtin.lineinfile",
     "ansible.builtin.package",
@@ -72,8 +71,12 @@ _AUTOMATIC_MODULES = {
     "ansible.builtin.stat",
     "community.general.ini_file",
 }
-_AUTOMATIC_COMMANDS = {
-    "/usr/sbin/service auditd restart",
+_AUDIT_RESTART = "/usr/sbin/service auditd restart"
+_AUDIT_RESTART_EVENTS = {
+    "audit_rules_login_events_faillock": "faillock",
+    "audit_rules_login_events_lastlog": "lastlog",
+}
+_AUTOMATIC_FIND_COMMANDS = {
     'find -P /etc/audit/rules.d/ -maxdepth 1 -perm /u+xs,g+xwrs,o+xwrt  -type f -regextype posix-extended -regex "^.*rules$"',
     *(
         f"find -P /etc/cron.{period}/ -maxdepth 0 -perm /u+s,g+xwrs,o+xwrt  -type d"
@@ -370,12 +373,25 @@ def _valid_task(task: Any, depth: int = 0) -> bool:
 
 
 def _automatic_task(task: dict[str, Any]) -> bool:
+    if task.get("changed_when", False) is not False:
+        return False
     for key, value in task.items():
         if key in _NESTED_TASKS:
             if not all(_automatic_task(child) for child in value):
                 return False
+        elif key == "ansible.builtin.file":
+            if (
+                not isinstance(value, dict)
+                or set(value) not in ({"path", "mode"}, {"path", "mode", "state"})
+                or value.get("state", "file") not in ("file", "directory")
+            ):
+                return False
         elif key == "ansible.builtin.command":
-            if not isinstance(value, str) or value.strip() not in _AUTOMATIC_COMMANDS:
+            if (
+                not isinstance(value, str)
+                or value.strip() not in _AUTOMATIC_FIND_COMMANDS
+                or task.get("changed_when") is not False
+            ):
                 return False
         elif key not in _AUTOMATIC_MODULES and key not in {
             "name",
@@ -390,6 +406,91 @@ def _automatic_task(task: dict[str, Any]) -> bool:
         }:
             return False
     return True
+
+
+def _guarded_audit_restart(
+    rule_id: str, group: list[tuple[int, dict[str, Any]]], position: int
+) -> bool:
+    event = _AUDIT_RESTART_EVENTS.get(rule_id.removeprefix(_RULE_PREFIX))
+    if not event or position < 2:
+        return False
+    index, task = group[position]
+    first = f"augenrules_{event}_update_result"
+    second = f"auditctl_{event}_update_result"
+    when = task.get("when")
+    if (
+        task.keys()
+        - {"name", "tags", "ansible.builtin.command", "when", "changed_when"}
+        or task.get("changed_when", True) is not True
+        or not isinstance(when, list)
+        or f"{first} is changed or {second} is changed" not in when
+    ):
+        return False
+
+    # Require both results to come directly from the preceding audit writes.
+    for offset, result, path in (
+        (2, first, "/etc/audit/rules.d/logins.rules"),
+        (1, second, "/etc/audit/audit.rules"),
+    ):
+        prior_index, write = group[position - offset]
+        if (
+            prior_index != index - offset
+            or write.get("ansible.builtin.lineinfile")
+            != {
+                "path": path,
+                "line": "{{ item.rule }}",
+                "regexp": "{{ item.regex }}",
+                "create": True,
+                "mode": 0o600,
+            }
+            or write.get("register") != result
+            or write.get("with_items") != "{{ " + event + "_audit_rules }}"
+            or "changed_when" in write
+            or "check_mode" in write
+        ):
+            return False
+    return True
+
+
+def _automatic_group(rule_id: str, group: list[tuple[int, dict[str, Any]]]) -> bool:
+    for position, (_, task) in enumerate(group):
+        if not _AUTOMATIC_TAGS.issubset(task["tags"]):
+            return False
+        if task.get("ansible.builtin.command") == _AUDIT_RESTART:
+            if not _guarded_audit_restart(rule_id, group, position):
+                return False
+        elif not _automatic_task(task):
+            return False
+    return True
+
+
+def _el9_login_tasks(
+    event: str, group: list[tuple[int, dict[str, Any]]]
+) -> list[tuple[int, dict[str, Any]]]:
+    # On EL 9, augenrules can rebuild the combined file as 0640 during
+    # restart. That undoes the reviewed 0600 write and triggers a second restart.
+    result = []
+    for index, task in group:
+        if task.get("ansible.builtin.command") != _AUDIT_RESTART:
+            result.append((index, task))
+            continue
+        restart = f"kerkov_{event}_restart"
+        result.append((index, {**task, "register": restart}))
+        restrict = {
+            "name": f"Restore audit.rules permissions after restarting auditd for {event}",
+            "ansible.builtin.file": {
+                "path": "/etc/audit/audit.rules",
+                "state": "file",
+                "follow": False,
+                "mode": "go-rwx",
+            },
+            "when": [
+                f"{restart} is changed",
+                f"auditctl_{event}_update_result is not skipped",
+            ],
+        }
+        result.append((index, restrict))
+    return result
 
 
 def validated_scap_play(pinned_playbook: bytes) -> dict[str, Any]:
@@ -482,10 +583,7 @@ def plan_scap_fixes(
         if groups[rule_id]
         and rule_id not in reasons
         and not _access_risk(rule_id.removeprefix(_RULE_PREFIX), ssh_user, uses_sudo)
-        and all(
-            _AUTOMATIC_TAGS.issubset(task["tags"]) and _automatic_task(task)
-            for _, task in groups[rule_id]
-        )
+        and _automatic_group(rule_id, groups[rule_id])
     }
     available = []
     manual = []
@@ -506,19 +604,23 @@ def plan_scap_fixes(
                 }
             )
         else:
-            task_names = [task["name"] for _, task in groups[rule_id]]
+            suffix = rule_id.removeprefix(_RULE_PREFIX)
             if (
                 os_id in {"rhel", "almalinux", "rocky"}
                 and os_major == 9
                 and any(
-                    task.get("ansible.builtin.command")
-                    == "/usr/sbin/service auditd restart"
+                    task.get("ansible.builtin.command") == _AUDIT_RESTART
                     for _, task in groups[rule_id]
                 )
             ):
                 restart_audit.add(rule_id)
+                if rule_id in eligible:
+                    groups[rule_id] = _el9_login_tasks(
+                        _AUDIT_RESTART_EVENTS[suffix], groups[rule_id]
+                    )
+            task_names = [task["name"] for _, task in groups[rule_id]]
+            if rule_id in restart_audit:
                 task_names[:0] = [_RPM_FACTS_TASK["name"], _AUDIT_SERVICE_TASK["name"]]
-            suffix = rule_id.removeprefix(_RULE_PREFIX)
             if (install_loader and suffix.startswith(_AUDIT_WATCHES)) or (
                 os_id in {"debian", "ubuntu"} and suffix in _APT_AUDIT_PACKAGES
             ):
@@ -545,8 +647,10 @@ def plan_scap_fixes(
     if selection & restart_audit:
         tasks.extend([_RPM_FACTS_TASK, _AUDIT_SERVICE_TASK])
     if selection:
+        # An EL 9 permission task shares the restart's index and must stay after it.
         ordered = sorted(
-            [*shared_facts, *(item for rule in selection for item in groups[rule])]
+            [*shared_facts, *(item for rule in selection for item in groups[rule])],
+            key=lambda item: item[0],
         )
         tasks.extend(task for _, task in ordered)
         if selection & audit_packages:

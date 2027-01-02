@@ -1,10 +1,18 @@
 """Verify automatic OpenSCAP fixes preserve the workflow's SSH access."""
 
+import subprocess
+import sys
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 import yaml
 
+from kerkov.core.automation.ansible import (
+    ansible_binary,
+    command_environment,
+    load_summary,
+)
 from kerkov.core.compliance.review import ReviewEvidence
 from kerkov.core.compliance.scap_fixes import (
     _apt_package_task,
@@ -195,8 +203,17 @@ def test_automatic_fixes_require_every_task_to_be_eligible(tmp_path):
     "replacement",
     [
         {"ansible.builtin.command": "unexpected command"},
+        {"ansible.builtin.file": "path=/fixture state=touch"},
+        {
+            "ansible.builtin.package": {"name": "aide", "state": "present"},
+            "changed_when": True,
+        },
         {"block": [{"ansible.builtin.shell": "unexpected command"}]},
         {"ansible.builtin.command": "/usr/sbin/service auditd restart", "args": {}},
+        {"block": [{"ansible.builtin.command": "/usr/sbin/service auditd restart"}]},
+        {
+            "ansible.builtin.command": "find -P /etc/cron.d/ -maxdepth 0 -perm /u+s,g+xwrs,o+xwrt  -type d"
+        },
     ],
 )
 def test_new_task_implementations_require_individual_selection(tmp_path, replacement):
@@ -204,13 +221,87 @@ def test_new_task_implementations_require_individual_selection(tmp_path, replace
     params, tasks = _audit_tasks(tmp_path, "rhel", 9, [rule])
     del tasks[0]["ansible.builtin.debug"]
     tasks[0].update(replacement)
-    play = yaml.safe_load(params["pinned_playbook"])
-    play[0]["tasks"] = tasks
-    params["pinned_playbook"] = yaml.safe_dump(play).encode()
+    params["pinned_playbook"] = _fixture_play(tasks)
     preview = plan_scap_fixes(**params, selected=None, automatic=True)
     assert not preview["selected"] and not preview["automatic_candidates"]
     assert not preview["available"][0]["automatic"]
     assert not params["destination"].exists()
+
+
+@pytest.mark.parametrize(
+    "options,automatic",
+    [
+        ({}, True),
+        ({"state": "file"}, True),
+        ({"state": "directory"}, True),
+        ({"state": "touch"}, False),
+        ({"state": "{{ action }}"}, False),
+        ({"state": ["file"]}, False),
+        ({"access_time": "now"}, False),
+        ({"modification_time": "now"}, False),
+        ({"recurse": True}, False),
+    ],
+)
+def test_automatic_permissions_only_accept_known_file_changes(
+    tmp_path, options, automatic
+):
+    rule = "file_permissions_crontab"
+    params, tasks = _audit_tasks(tmp_path, "rhel", 9, [rule])
+    del tasks[0]["ansible.builtin.debug"]
+    tasks[0]["block"] = [
+        {"ansible.builtin.file": {"path": "/fixture", "mode": "0600", **options}}
+    ]
+    params["pinned_playbook"] = _fixture_play(tasks)
+    preview = plan_scap_fixes(**params, selected=None, automatic=True)
+    rule_id = preview["available"][0]["id"]
+    assert preview["selected"] == ([rule_id] if automatic else [])
+    assert preview["automatic_candidates"] == preview["selected"]
+    if not automatic:
+        assert not params["destination"].exists()
+        assert plan_scap_fixes(**params, selected=[rule_id])["selected"] == [rule_id]
+
+
+def _fixture_play(tasks):
+    return yaml.safe_dump(
+        [{"name": "Fixture", "hosts": "all", "vars": {}, "tasks": tasks}]
+    ).encode()
+
+
+def _restart_tasks(task):
+    event = task["name"].removeprefix("audit_rules_login_events_")
+    first = f"augenrules_{event}_update_result"
+    second = f"auditctl_{event}_update_result"
+    tags = task["tags"]
+    return [
+        {
+            "name": f"Write {event} for {result}",
+            "tags": tags,
+            "ansible.builtin.lineinfile": {
+                "path": path,
+                "line": "{{ item.rule }}",
+                "regexp": "{{ item.regex }}",
+                "create": True,
+                "mode": 0o600,
+            },
+            "with_items": "{{ " + event + "_audit_rules }}",
+            "register": result,
+        }
+        for result, path in (
+            (first, "/etc/audit/rules.d/logins.rules"),
+            (second, "/etc/audit/audit.rules"),
+        )
+    ] + [
+        {
+            "name": task["name"],
+            "tags": tags,
+            "ansible.builtin.command": "/usr/sbin/service auditd restart",
+            "when": [
+                '"audit" in ansible_facts.packages',
+                f"{first} is changed or {second} is changed",
+            ],
+            "changed_when": True,
+        }
+    ]
 
 
 def _audit_tasks(tmp_path, os_id, major, rules, *, restart=False):
@@ -234,9 +325,7 @@ def _audit_tasks(tmp_path, os_id, major, rules, *, restart=False):
         for rule in rules
     ]
     if restart:
-        for task in tasks[:2]:
-            del task["ansible.builtin.debug"]
-            task["ansible.builtin.command"] = "/usr/sbin/service auditd restart"
+        tasks[:2] = [step for task in tasks[:2] for step in _restart_tasks(task)]
     destination = tmp_path / "remediate.yml"
     params = dict(
         workspace=tmp_path,
@@ -246,9 +335,7 @@ def _audit_tasks(tmp_path, os_id, major, rules, *, restart=False):
             "evidence_status": "scanned",
             "report_sha256": "a" * 64,
         },
-        pinned_playbook=yaml.safe_dump(
-            [{"name": "Fixture", "hosts": "all", "vars": {}, "tasks": tasks}]
-        ).encode(),
+        pinned_playbook=_fixture_play(tasks),
         destination=destination,
         ssh_user="audit",
         uses_sudo=True,
@@ -339,6 +426,8 @@ def test_service_prerequisite_only_for_selected_restarts(tmp_path, os_id):
         "journald_storage",
     ]
     params, tasks = _audit_tasks(tmp_path, os_id, 9, rules, restart=True)
+    del tasks[2]["changed_when"]
+    params["pinned_playbook"] = _fixture_play(tasks)
     dest = params["destination"]
     prefix = "xccdf_org.ssgproject.content_rule_"
     plan_scap_fixes(**params, selected=[prefix + rules[-1]])
@@ -351,12 +440,148 @@ def test_service_prerequisite_only_for_selected_restarts(tmp_path, os_id):
         "name": "initscripts-service",
         "state": "present",
     }
-    assert rest == tasks
+    assert plan["task_count"] == len(rest) + 2
+    for i, event in enumerate(("faillock", "lastlog")):
+        first, second, restart, restore = rest[4 * i : 4 * i + 4]
+        assert [first, second] == tasks[3 * i : 3 * i + 2]
+        assert restart == {**tasks[3 * i + 2], "register": f"kerkov_{event}_restart"}
+        assert restore["ansible.builtin.file"] == {
+            "path": "/etc/audit/audit.rules",
+            "state": "file",
+            "follow": False,
+            "mode": "go-rwx",
+        }
+        assert restore["when"] == [
+            f"{restart['register']} is changed",
+            f"auditctl_{event}_update_result is not skipped",
+        ]
+    assert rest[-1] == tasks[-1]
     assert [entry["tasks"] for entry in plan["available"]] == [
-        [facts["name"], install["name"], rules[0]],
-        [facts["name"], install["name"], rules[1]],
+        [facts["name"], install["name"], *(step["name"] for step in rest[:4])],
+        [facts["name"], install["name"], *(step["name"] for step in rest[4:8])],
         [rules[-1]],
     ]
+    plan_scap_fixes(**params, selected=[prefix + rules[1]])
+    assert yaml.safe_load(dest.read_bytes())[0]["tasks"] == [facts, install, *rest[4:8]]
+
+
+@pytest.mark.parametrize(
+    "step,change",
+    [
+        (0, {"changed_when": True}),
+        (0, {"changed_when": False}),
+        (1, {"check_mode": True}),
+        (1, {"register": "other_result"}),
+        (1, {"with_items": "{{ lastlog_audit_rules }}"}),
+        (2, {"when": None}),
+        (2, {"when": True}),
+        (
+            2,
+            {
+                "when": "augenrules_faillock_update_result is changed or auditctl_faillock_update_result is changed or true"
+            },
+        ),
+        (2, {"when": ['"audit" in ansible_facts.packages']}),
+        (
+            2,
+            {
+                "when": [
+                    "augenrules_lastlog_update_result is changed or auditctl_lastlog_update_result is changed"
+                ]
+            },
+        ),
+        (
+            2,
+            {
+                "when": [
+                    "augenrules_faillock_update_result is changed or auditctl_faillock_update_result is changed or true"
+                ]
+            },
+        ),
+        (2, {"loop": ["repeat", "repeat"]}),
+    ],
+)
+def test_automatic_audit_restart_requires_matching_writes(tmp_path, step, change):
+    rule = "audit_rules_login_events_faillock"
+    params, tasks = _audit_tasks(tmp_path, "rhel", 9, [rule], restart=True)
+    tasks[step].update(change)
+    params["pinned_playbook"] = _fixture_play(tasks)
+    preview = plan_scap_fixes(**params, selected=None, automatic=True)
+    assert not preview["selected"] and not preview["automatic_candidates"]
+    assert not params["destination"].exists()
+    rule_id = preview["available"][0]["id"]
+    assert plan_scap_fixes(**params, selected=[rule_id])["selected"] == [rule_id]
+
+
+@pytest.mark.parametrize("step", [0, 1])
+@pytest.mark.parametrize("field", ["path", "dest"])
+def test_audit_restart_requires_the_expected_audit_files(tmp_path, step, field):
+    rule = "audit_rules_login_events_lastlog"
+    params, tasks = _audit_tasks(tmp_path, "rhel", 9, [rule], restart=True)
+    tasks[step]["ansible.builtin.lineinfile"][field] = "/unrelated"
+    params["pinned_playbook"] = _fixture_play(tasks)
+    preview = plan_scap_fixes(**params, selected=None, automatic=True)
+    assert not preview["selected"] and not preview["automatic_candidates"]
+    assert not params["destination"].exists()
+    plan_scap_fixes(**params, selected=[preview["available"][0]["id"]])
+    assert yaml.safe_load(params["destination"].read_bytes())[0]["tasks"][2:] == tasks
+
+
+@pytest.mark.parametrize("os_id, major", [("rhel", 10), ("debian", 12), ("rhel", None)])
+def test_audit_restart_permissions_only_on_el9(tmp_path, os_id, major):
+    params, tasks = _audit_tasks(
+        tmp_path, os_id, major, ["audit_rules_login_events_lastlog"], restart=True
+    )
+    plan_scap_fixes(**params, selected=None, automatic=True)
+    assert yaml.safe_load(params["destination"].read_bytes())[0]["tasks"] == tasks
+
+
+def test_el9_login_fix_survives_audit_rule_regeneration(tmp_path: Path):
+    """Simulate augenrules regenerating the combined file at 0640 on restart."""
+    binary = ansible_binary()
+    if not binary or sys.platform == "win32":
+        pytest.skip("optional POSIX Ansible installation is unavailable")
+    params, _ = _audit_tasks(
+        tmp_path, "rocky", 9, ["audit_rules_login_events_faillock"], restart=True
+    )
+    plan_scap_fixes(**params, selected=None, automatic=True)
+    play = yaml.safe_load(params["destination"].read_bytes())[0]
+    play.update(gather_facts=False, become=False, connection="local")
+    play["vars"] = {
+        "ansible_facts": {"packages": {"audit": {}}},
+        "faillock_audit_rules": [{"rule": "fixture", "regex": "^fixture$"}],
+    }
+    # Drop package setup and substitute a local file operation for the restart.
+    play["tasks"] = play["tasks"][2:]
+    for task in play["tasks"]:
+        if task.pop("ansible.builtin.command", None):
+            task["ansible.builtin.file"] = {"path": "audit.rules", "mode": "0640"}
+        options = task.get("ansible.builtin.lineinfile") or task["ansible.builtin.file"]
+        options["path"] = str(tmp_path / Path(options["path"]).name)
+
+    fixture = tmp_path / "fixture.yml"
+    fixture.write_text(yaml.safe_dump([play]))
+    inventory = tmp_path / "hosts.ini"
+    inventory.write_text("selected_asset\n")
+    for expected_changes in (4, 0):
+        result = subprocess.run(
+            [binary, "-i", str(inventory), str(fixture)],
+            cwd=tmp_path,
+            env=command_environment(tmp_path),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert (tmp_path / "audit.rules").stat().st_mode & 0o777 == 0o600
+        assert load_summary(tmp_path, 1)["totals"]["changed"] == expected_changes
+
+
+def test_audit_guard_does_not_authorize_restarts_for_another_rule(tmp_path):
+    params, _ = _audit_tasks(tmp_path, "rhel", 9, ["journald_storage"], restart=True)
+    preview = plan_scap_fixes(**params, selected=None, automatic=True)
+    assert not preview["selected"] and not preview["automatic_candidates"]
+    assert not params["destination"].exists()
 
 
 @pytest.mark.parametrize("os_id", ["ubuntu", "debian"])
