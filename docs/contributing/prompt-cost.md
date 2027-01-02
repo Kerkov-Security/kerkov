@@ -39,17 +39,17 @@ Measured offline with `scripts/benchmark_prompt.py`. No MCP server is connected.
 
 | Fixture | Before | Shorter text | Specialist tools deferred | Everything sent now |
 |---|---:|---:|---:|---:|
-| Purple, everything enabled | 13,092 | 10,369 | 5,254 | 5,982 |
-| Red, everything enabled | 13,095 | 10,370 | 5,255 | 5,983 |
-| Blue, everything enabled | 13,209 | 10,486 | 5,371 | 6,099 |
+| Purple, everything enabled | 13,092 | 10,369 | 5,254 | 5,990 |
+| Red, everything enabled | 13,095 | 10,370 | 5,255 | 5,991 |
+| Blue, everything enabled | 13,209 | 10,486 | 5,371 | 6,107 |
 | Purple, execution and writing off | 7,892 | 5,818 | 4,141 | 4,891 |
-| Purple, knowledge base off | 10,767 | 9,042 | 3,927 | 4,655 |
-| Purple, search not configured | 12,869 | 10,218 | 5,103 | 5,859 |
+| Purple, knowledge base off | 10,767 | 9,042 | 3,927 | 4,663 |
+| Purple, search not configured | 12,869 | 10,218 | 5,103 | 5,867 |
 | `analysis` agent limited to `read` and `recall` | 971 | 805 | 805 | 879 |
 
 The first three columns compare one change against `34cdeefc`. They leave out three
 things every main turn carries: `end_turn`, the turn-completion policy and the
-`kerkov-help` skill. The last column counts them, at `b0a13665`.
+`kerkov-help` skill. The last column counts them, at `d8908f55`.
 
 [#588](https://github.com/Kerkov-Security/kerkov/issues/588) set out to bring an
 ordinary conversation from about 13,100 tokens to between 5,000 and 6,000. The Purple
@@ -102,7 +102,9 @@ last check in two runs, so the mean is about 5,000 tokens too low.
   the code scan by intent, the resumed scan and the missing MCP tool. In two, every run
   was faster: the long skill and the unused MCP server.
 
-Three runs per task cannot separate small differences from chance. Codex does not report
+Three runs per task cannot separate small differences from chance. The interactive
+session was measured before `process` gained `run`, which types a command and returns its
+output in one call, so repeat that task before relying on its row. Codex does not report
 cache writes. Anthropic was not measured live; request-level tests check that its cached
 prefix stays identical.
 
