@@ -268,10 +268,20 @@ def _restart_tasks(task):
         {
             "name": f"Write {event} for {result}",
             "tags": tags,
-            "ansible.builtin.lineinfile": {"path": "/fixture", "line": event},
+            "ansible.builtin.lineinfile": {
+                "path": path,
+                "line": "{{ item.rule }}",
+                "regexp": "{{ item.regex }}",
+                "create": True,
+                "mode": 0o600,
+            },
+            "with_items": "{{ " + event + "_audit_rules }}",
             "register": result,
         }
-        for result in (first, second)
+        for result, path in (
+            (first, "/etc/audit/rules.d/logins.rules"),
+            (second, "/etc/audit/audit.rules"),
+        )
     ] + [
         {
             "name": task["name"],
@@ -437,6 +447,7 @@ def test_service_prerequisite_only_for_selected_restarts(tmp_path, os_id):
         (0, {"changed_when": False}),
         (1, {"check_mode": True}),
         (1, {"register": "other_result"}),
+        (1, {"with_items": "{{ lastlog_audit_rules }}"}),
         (2, {"when": None}),
         (2, {"when": True}),
         (
@@ -475,6 +486,18 @@ def test_automatic_audit_restart_requires_matching_writes(tmp_path, step, change
     assert not params["destination"].exists()
     rule_id = preview["available"][0]["id"]
     assert plan_scap_fixes(**params, selected=[rule_id])["selected"] == [rule_id]
+
+
+@pytest.mark.parametrize("step", [0, 1])
+@pytest.mark.parametrize("field", ["path", "dest"])
+def test_audit_restart_requires_the_expected_audit_files(tmp_path, step, field):
+    rule = "audit_rules_login_events_lastlog"
+    params, tasks = _audit_tasks(tmp_path, "rhel", 9, [rule], restart=True)
+    tasks[step]["ansible.builtin.lineinfile"][field] = "/unrelated"
+    params["pinned_playbook"] = _fixture_play(tasks)
+    preview = plan_scap_fixes(**params, selected=None, automatic=True)
+    assert not preview["selected"] and not preview["automatic_candidates"]
+    assert not params["destination"].exists()
 
 
 def test_audit_guard_does_not_authorize_restarts_for_another_rule(tmp_path):

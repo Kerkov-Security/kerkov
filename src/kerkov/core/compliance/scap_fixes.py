@@ -428,12 +428,23 @@ def _guarded_audit_restart(
         return False
 
     # Require both results to come directly from the preceding audit writes.
-    for offset, result in ((2, first), (1, second)):
+    for offset, result, path in (
+        (2, first, "/etc/audit/rules.d/logins.rules"),
+        (1, second, "/etc/audit/audit.rules"),
+    ):
         prior_index, write = group[position - offset]
         if (
             prior_index != index - offset
-            or "ansible.builtin.lineinfile" not in write
+            or write.get("ansible.builtin.lineinfile")
+            != {
+                "path": path,
+                "line": "{{ item.rule }}",
+                "regexp": "{{ item.regex }}",
+                "create": True,
+                "mode": 0o600,
+            }
             or write.get("register") != result
+            or write.get("with_items") != "{{ " + event + "_audit_rules }}"
             or "changed_when" in write
             or "check_mode" in write
         ):

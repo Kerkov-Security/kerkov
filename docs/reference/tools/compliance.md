@@ -983,7 +983,8 @@ the task groups, including nested tasks, for known modules, directives and
 commands in addition to checking the rule IDs and disruption tags. For
 example, automatic permission fixes can set modes on files and directories.
 Tasks that touch timestamps require individual review. An automatic auditd
-restart must depend on a change from the matching audit rule writes.
+restart requires a matching audit rule change in `/etc/audit/rules.d/logins.rules`
+or `/etc/audit/audit.rules`.
 
 Apply reassesses the host before running a saved plan. If a selected check
 already passes, the plan stops before remediation. Use the latest scan to
