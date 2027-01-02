@@ -353,7 +353,7 @@ class SessionRegistry:
                 session,
                 session.exit_code,
                 session.exit_signal,
-                "completed" if session.exit_code in (None, 0) else "failed",
+                "completed" if session.exit_code == 0 else "failed",
             )
 
     def _start_sweeper(self) -> None:

@@ -171,9 +171,14 @@ model varies per call (a `timeout`) or payloads that would leak into the rules
 file (a request body). Use it so a saved rule matches on what identifies the
 call, not on incidental arguments.
 
+Dropping a parameter widens the saved rule to every value of it. When a parameter
+identifies the call but can hold a secret that nothing marks as one, pass
+`offers_exact=False` to `keeping` instead: the prompt then offers only the broad
+rule. `process` does this for typed input.
+
 If one call does the work of others, return those from `implied_calls(params)`. A
 rule that denies any of them then denies the call too. `process` does this so that
-denying `paste` also stops `run`. Allow rules never carry over.
+denying `paste` or `poll` also stops `run`. Allow rules never carry over.
 
 ## 4. Register the tool
 

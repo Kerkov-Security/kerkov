@@ -69,6 +69,8 @@ class ApprovalScope(BaseModel):
     exact_overrides: Dict[str, str] = {}
     # Disable saved grants for invalid targets or mutable executable inputs.
     saveable: bool = True
+    # Disable only the exact rule, for arguments that can hold a secret.
+    offers_exact: bool = True
 
     @classmethod
     def exact_only(
@@ -120,12 +122,15 @@ class ApprovalScope(BaseModel):
         fields: Sequence[str],
         *,
         volatile: Iterable[str] = (),
+        offers_exact: bool = True,
     ) -> "ApprovalScope":
         """Offer the named discriminating fields, dropping every other argument."""
         kept = {f: exact_pattern(params[f]) for f in fields if f in params}
-        if not kept:
-            return cls.exact_only(volatile=volatile)
-        return cls.matching(kept, volatile=volatile)
+        return cls(
+            broad_params=kept or None,
+            volatile_params=frozenset(volatile),
+            offers_exact=offers_exact,
+        )
 
     @classmethod
     def parent_directory(

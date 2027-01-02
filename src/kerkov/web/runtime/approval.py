@@ -160,13 +160,11 @@ class WebApprovalStrategy(ApprovalStrategy):
             self._emit_auto(tool, params, approved=True, reason="permissive mode")
             return ToolApprovalResult(approved=True)
 
-        offered = allow_rule_choices(tool, params)
-        choices = {}
-        if len(offered) > 1:
-            choices["approve_save_broad"] = offered[0]
-        if offered:
-            # Older clients sending approve_save get only the exact scope.
-            choices["approve_save"] = offered[-1]
+        # Older clients sending approve_save get only the exact scope.
+        choices = {
+            "approve_save" if choice.exact else "approve_save_broad": choice
+            for choice in allow_rule_choices(tool, params)
+        }
         response = await self._controller.request(tool, params, choices=choices)
 
         decision = response.get("decision")

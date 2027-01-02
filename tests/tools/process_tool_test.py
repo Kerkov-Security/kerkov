@@ -1,16 +1,26 @@
 import asyncio
+import functools
 import sys
+import threading
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from typing import Optional
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from kerkov.core.cancellable_task import InterruptedByUser, run_cancellable
+from kerkov.core.process.adapter_interface import (
+    AdapterStdin,
+    RunExit,
+    TerminationReason,
+)
+from kerkov.core.process.pty_adapter import PtyAdapterStdin
 from kerkov.core.process.screen_renderer import TerminalScreen
 from kerkov.core.process.session_registry import ProcessSession, SessionRegistry
 from kerkov.core.process.supervisor import ProcessSupervisor
+from kerkov.tools.base_tool import ToolResult
 from kerkov.tools.exec_tool import ExecMode, ExecTool, ExecToolParams
 from kerkov.tools.process_tool import (
     DEFAULT_LOG_TAIL_LINES,
@@ -40,23 +50,49 @@ def _create_session(
     return s
 
 
+def _create_mock_stdin(spec: Optional[type] = None) -> MagicMock:
+    """A stdin that accepts everything and records it in `write`."""
+    stdin = MagicMock(spec=spec)
+    stdin.write.return_value = True
+    stdin.holds_unsent_text = False
+    stdin.send = functools.partial(AdapterStdin.send, stdin)
+    return stdin
+
+
+class _StallingPty:
+    """A terminal whose next write blocks until `release`; records what it took."""
+
+    def __init__(self) -> None:
+        self.typed: list[str] = []
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def write(self, data) -> None:
+        self.started.set()
+        assert self.release.wait(10)
+        self.typed.append(data if isinstance(data, str) else data.decode())
+
+    def sendeof(self) -> None:
+        self.typed.append("\x04")
+
+
 def _create_terminal_session(
     registry: SessionRegistry, *replies: tuple[float, str], session_id: str = "term01"
 ) -> ProcessSession:
     """A session idle at `$ ` that prints each (delay, chunk) reply after Enter."""
     s = _create_session(session_id=session_id)
     s.screen = TerminalScreen()
-    s.stdin = MagicMock()
+    s.stdin = _create_mock_stdin()
     registry.add_session(s)
     registry.append_output(s, "stdout", "$ ")
     registry.drain_display(s)
 
-    def write(data: str) -> None:
-        if data != "\r":
-            return
-        loop = asyncio.get_running_loop()
-        for delay, chunk in replies:
-            loop.call_later(delay, registry.append_output, s, "stdout", chunk)
+    def write(data: str) -> bool:
+        if data == "\r":
+            loop = asyncio.get_running_loop()
+            for delay, chunk in replies:
+                loop.call_later(delay, registry.append_output, s, "stdout", chunk)
+        return True
 
     s.stdin.write.side_effect = write
     return s
@@ -113,7 +149,7 @@ class ResolveWritableStdinTest(unittest.TestCase):
 
     def test_valid_session_returns_none(self):
         s = _create_session()
-        s.stdin = MagicMock()
+        s.stdin = _create_mock_stdin()
         result = _resolve_writable_stdin(s, s.id)
         assert result is None
 
@@ -390,6 +426,15 @@ class ProcessToolLogTest(unittest.TestCase):
         assert result.success is True
         assert "no output yet" in result.output
 
+    def test_log_reports_how_a_finished_session_ended(self):
+        s = _create_session(session_id="lf02")
+        self.tool.registry.add_session(s)
+        self.tool.registry.mark_exited(s, None, None, "failed")
+
+        params = ProcessToolParams(action="log", session_id="lf02")
+        result = asyncio.run(self.tool.run(params))
+        assert result.metadata["status"] == "failed"
+
     def test_log_finished_session(self):
         s = _create_session(session_id="lf01")
         s.aggregated = "final output"
@@ -419,7 +464,7 @@ class ProcessToolWriteTest(unittest.TestCase):
 
     def test_write_sends_data(self):
         s = _create_session(session_id="w01")
-        s.stdin = MagicMock()
+        s.stdin = _create_mock_stdin()
         self.tool.registry.add_session(s)
 
         params = ProcessToolParams(action="write", session_id="w01", data="hello\n")
@@ -430,7 +475,7 @@ class ProcessToolWriteTest(unittest.TestCase):
 
     def test_write_with_eof(self):
         s = _create_session(session_id="w02")
-        s.stdin = MagicMock()
+        s.stdin = _create_mock_stdin()
         self.tool.registry.add_session(s)
 
         params = ProcessToolParams(action="write", session_id="w02", data="x", eof=True)
@@ -442,7 +487,7 @@ class ProcessToolWriteTest(unittest.TestCase):
 
     def test_write_empty_data(self):
         s = _create_session(session_id="w03")
-        s.stdin = MagicMock()
+        s.stdin = _create_mock_stdin()
         self.tool.registry.add_session(s)
 
         params = ProcessToolParams(action="write", session_id="w03")
@@ -466,7 +511,7 @@ class ProcessToolSendKeysTest(unittest.TestCase):
 
     def test_send_keys_ctrl_c(self):
         s = _create_session(session_id="sk01")
-        s.stdin = MagicMock()
+        s.stdin = _create_mock_stdin()
         self.tool.registry.add_session(s)
 
         params = ProcessToolParams(action="send_keys", session_id="sk01", keys=["C-c"])
@@ -478,7 +523,7 @@ class ProcessToolSendKeysTest(unittest.TestCase):
 
     def test_send_keys_hex_bytes(self):
         s = _create_session(session_id="sk02")
-        s.stdin = MagicMock()
+        s.stdin = _create_mock_stdin()
         self.tool.registry.add_session(s)
 
         params = ProcessToolParams(
@@ -491,7 +536,7 @@ class ProcessToolSendKeysTest(unittest.TestCase):
 
     def test_send_keys_no_data(self):
         s = _create_session(session_id="sk03")
-        s.stdin = MagicMock()
+        s.stdin = _create_mock_stdin()
         self.tool.registry.add_session(s)
 
         params = ProcessToolParams(action="send_keys", session_id="sk03")
@@ -501,7 +546,7 @@ class ProcessToolSendKeysTest(unittest.TestCase):
 
     def test_send_keys_with_warnings(self):
         s = _create_session(session_id="sk04")
-        s.stdin = MagicMock()
+        s.stdin = _create_mock_stdin()
         self.tool.registry.add_session(s)
 
         params = ProcessToolParams(
@@ -528,7 +573,7 @@ class ProcessToolPasteTest(unittest.TestCase):
 
     def test_paste_bracketed(self):
         s = _create_session(session_id="p01")
-        s.stdin = MagicMock()
+        s.stdin = _create_mock_stdin()
         self.tool.registry.add_session(s)
 
         params = ProcessToolParams(
@@ -544,7 +589,7 @@ class ProcessToolPasteTest(unittest.TestCase):
 
     def test_paste_unbracketed(self):
         s = _create_session(session_id="p02")
-        s.stdin = MagicMock()
+        s.stdin = _create_mock_stdin()
         self.tool.registry.add_session(s)
 
         params = ProcessToolParams(
@@ -557,7 +602,7 @@ class ProcessToolPasteTest(unittest.TestCase):
 
     def test_paste_empty_text(self):
         s = _create_session(session_id="p03")
-        s.stdin = MagicMock()
+        s.stdin = _create_mock_stdin()
         self.tool.registry.add_session(s)
 
         params = ProcessToolParams(action="paste", session_id="p03")
@@ -566,10 +611,8 @@ class ProcessToolPasteTest(unittest.TestCase):
         assert "No paste text" in result.error
 
     def test_paste_auto_bracketed_from_pty_stdin(self):
-        from kerkov.core.process.pty_adapter import PtyAdapterStdin
-
         s = _create_session(session_id="p04")
-        mock_pty_stdin = MagicMock(spec=PtyAdapterStdin)
+        mock_pty_stdin = _create_mock_stdin(spec=PtyAdapterStdin)
         mock_pty_stdin.bracketed_paste_enabled = True
         s.stdin = mock_pty_stdin
         self.tool.registry.add_session(s)
@@ -584,7 +627,7 @@ class ProcessToolPasteTest(unittest.TestCase):
 
     def test_paste_auto_unbracketed_plain_stdin(self):
         s = _create_session(session_id="p05")
-        s.stdin = MagicMock()
+        s.stdin = _create_mock_stdin()
         self.tool.registry.add_session(s)
 
         # bracketed not specified, stdin is not PtyAdapterStdin → unbracketed
@@ -608,7 +651,7 @@ class ProcessToolSubmitTest(unittest.TestCase):
 
     def test_submit_sends_cr(self):
         s = _create_session(session_id="sub01")
-        s.stdin = MagicMock()
+        s.stdin = _create_mock_stdin()
         self.tool.registry.add_session(s)
 
         params = ProcessToolParams(action="submit", session_id="sub01")
@@ -839,7 +882,7 @@ class ProcessToolSettleTest(unittest.TestCase):
         self.registry.add_session(finished)
         self.registry.mark_exited(finished, 0, None, "completed")
         pipe = _create_session(session_id="pipe")
-        pipe.stdin = MagicMock()
+        pipe.stdin = _create_mock_stdin()
         self.registry.add_session(pipe)
 
         for session_id, error in (
@@ -863,6 +906,274 @@ class ProcessToolSettleTest(unittest.TestCase):
 
         assert result.success is False
         s.stdin.write.assert_not_called()
+
+
+class ProcessToolInputTest(unittest.TestCase):
+    """Input is confirmed, in order, and typed without holding up the event loop."""
+
+    def setUp(self):
+        self.registry = SessionRegistry(job_ttl_s=60)
+        self.tool = ProcessTool(registry=self.registry, supervisor=MagicMock())
+
+    def _call(self, action: str, **kwargs):
+        params = ProcessToolParams(action=action, session_id="term01", **kwargs)
+        return asyncio.wait_for(self.tool.run(params), timeout=10)
+
+    def _terminal_on(self, pty) -> ProcessSession:
+        session = _create_terminal_session(self.registry)
+        session.stdin = PtyAdapterStdin(pty)
+        return session
+
+    def test_run_sends_no_enter_after_the_text_failed(self):
+        pty = MagicMock()
+        pty.write.side_effect = [OSError("write failed"), None]
+        self._terminal_on(pty)
+
+        result = asyncio.run(self._call("run", text="id"))
+
+        assert result.success is False
+        assert "stopped accepting input" in result.error
+        assert pty.write.call_count == 1
+
+        # Part of the text may have arrived, so a later Enter is refused too.
+        assert asyncio.run(self._call("submit")).success is False
+        assert pty.write.call_count == 1
+
+    def test_run_on_a_closed_terminal_types_nothing(self):
+        pty = MagicMock()
+        session = self._terminal_on(pty)
+        # Unlike close(), this waits until the EOF has been typed.
+        asyncio.run(session.stdin.send(eof=True))
+        pty.reset_mock()
+
+        result = asyncio.run(self._call("run", text="id"))
+
+        assert result.success is False
+        assert "stopped accepting input" in result.error
+        pty.write.assert_not_called()
+
+    def test_run_reports_an_enter_that_failed(self):
+        pty = MagicMock()
+        pty.write.side_effect = [None, OSError("write failed")]
+        self._terminal_on(pty)
+
+        result = asyncio.run(self._call("run", text="id"))
+
+        assert result.success is False
+        assert "stopped accepting input" in result.error
+
+    def test_every_input_action_reports_a_failed_write(self):
+        for action, arguments in (
+            ("paste", {"text": "id"}),
+            ("submit", {}),
+            ("send_keys", {"keys": ["C-c"]}),
+            ("write", {"data": "id", "eof": True}),
+        ):
+            with self.subTest(action=action):
+                self.registry.delete_session("term01")
+                session = _create_terminal_session(self.registry)
+                session.stdin.write.side_effect = None
+                session.stdin.write.return_value = False
+
+                result = asyncio.run(self._call(action, **arguments))
+
+                assert result.success is False
+                assert "stopped accepting input" in result.error
+                session.stdin.close.assert_not_called()
+
+    def test_stop_during_a_stalled_write_sends_no_enter(self):
+        pty = _StallingPty()
+        self._terminal_on(pty)
+
+        async def scenario() -> ToolResult:
+            beats = 0
+            interrupt = asyncio.Event()
+            run = asyncio.create_task(
+                run_cancellable(self._call("run", text="id"), interrupt)
+            )
+            while not pty.started.is_set() or beats < 5:
+                await asyncio.sleep(0.01)
+                beats += 1
+            assert not run.done()
+            interrupt.set()
+            with pytest.raises(InterruptedByUser):
+                await asyncio.wait_for(run, timeout=5)
+            assert pty.typed == []
+            pty.release.set()
+            # Queued behind the abandoned text, so it shows what came before it.
+            return await self._call("send_keys", keys=["C-c"])
+
+        result = asyncio.run(scenario())
+
+        assert result.success is True
+        assert pty.typed == ["id", "\x03"]
+
+    def test_text_left_by_a_stopped_run_is_never_submitted_with_another(self):
+        for clear, key in (("send_keys", "\x03"), ("submit", "\r")):
+            with self.subTest(cleared_by=clear):
+                self.registry.delete_session("term01")
+                pty = _StallingPty()
+                self._terminal_on(pty)
+
+                async def scenario() -> None:
+                    stopped = asyncio.create_task(self._call("run", text="first"))
+                    while not pty.started.is_set():
+                        await asyncio.sleep(0.01)
+                    # Already queued when the first one is stopped.
+                    queued = asyncio.create_task(self._call("run", text="second"))
+                    await asyncio.sleep(0.05)
+                    stopped.cancel()
+                    await asyncio.gather(stopped, return_exceptions=True)
+                    pty.release.set()
+
+                    for refused in (
+                        await queued,
+                        await self._call("run", text="third"),
+                        await self._call("paste", text="third"),
+                        # None of these discards what is already at the prompt.
+                        await self._call("send_keys", keys=["Space"]),
+                        await self._call("send_keys", literal="third\r"),
+                        await self._call("send_keys", keys=["C-c"], literal="third"),
+                        await self._call("run", text="third"),
+                    ):
+                        assert refused.success is False
+                        assert "left unsent text" in refused.error
+                    assert pty.typed == ["first"]
+
+                    keys = {"keys": ["C-c"]} if clear == "send_keys" else {}
+                    assert (await self._call(clear, **keys)).success is True
+                    retried = await self._call("run", text="third", timeout=100)
+                    assert retried.success is True
+
+                asyncio.run(scenario())
+
+                assert pty.typed == ["first", key, "third", "\r"]
+
+    def test_an_enter_queued_before_stop_does_not_submit_the_stopped_text(self):
+        for action, arguments in (("submit", {}), ("send_keys", {"keys": ["Enter"]})):
+            with self.subTest(action=action):
+                self.registry.delete_session("term01")
+                pty = _StallingPty()
+                self._terminal_on(pty)
+
+                async def scenario() -> None:
+                    interrupt = asyncio.Event()
+                    run = asyncio.create_task(
+                        run_cancellable(self._call("run", text="one"), interrupt)
+                    )
+                    while not pty.started.is_set():
+                        await asyncio.sleep(0.01)
+                    queued = asyncio.create_task(self._call(action, **arguments))
+                    await asyncio.sleep(0.05)
+                    interrupt.set()
+                    with pytest.raises(InterruptedByUser):
+                        await run
+                    pty.release.set()
+
+                    refused = await queued
+                    assert refused.success is False
+                    assert "left unsent text" in refused.error
+                    assert pty.typed == ["one"]
+                    assert (await self._call(action, **arguments)).success is True
+
+                asyncio.run(scenario())
+
+                assert pty.typed == ["one", "\r"]
+
+    def test_queued_input_cannot_overtake_an_eof(self):
+        pty = _StallingPty()
+        self._terminal_on(pty)
+
+        async def scenario() -> list[ToolResult]:
+            write = asyncio.create_task(self._call("write", data="one", eof=True))
+            while not pty.started.is_set():
+                await asyncio.sleep(0.01)
+            run = asyncio.create_task(self._call("run", text="two"))
+            await asyncio.sleep(0.05)
+            pty.release.set()
+            return [await write, await run]
+
+        write, run = asyncio.run(scenario())
+
+        assert write.success is True
+        assert run.success is False
+        assert "stopped accepting input" in run.error
+        assert pty.typed == ["one", "\x04"]
+
+    def test_concurrent_input_does_not_split_a_run(self):
+        pty = _StallingPty()
+        self._terminal_on(pty)
+
+        async def scenario() -> None:
+            run = asyncio.create_task(self._call("run", text="id", timeout=100))
+            while not pty.started.is_set():
+                await asyncio.sleep(0.01)
+            paste = asyncio.create_task(self._call("paste", text="whoami"))
+            await asyncio.sleep(0.05)
+            pty.release.set()
+            await asyncio.gather(run, paste)
+
+        asyncio.run(scenario())
+
+        assert pty.typed == ["id", "\r", "whoami"]
+
+    def test_an_unknown_exit_is_never_reported_as_a_success(self):
+        # A PTY watcher that loses the exit code returns neither code nor signal.
+        unknown = RunExit(TerminationReason.EXIT, None, None, 1.0, "", "", False)
+        for name, wait in (
+            ("raised", AsyncMock(side_effect=RuntimeError("lost"))),
+            ("returned", AsyncMock(return_value=unknown)),
+        ):
+            with self.subTest(name):
+                self.registry.delete_session("term01")
+                session = _create_terminal_session(self.registry, (0, "id\r\n"))
+                exec_tool = ExecTool(
+                    execution_enabled=True,
+                    registry=self.registry,
+                    supervisor=MagicMock(),
+                )
+
+                async def scenario():
+                    run = asyncio.create_task(
+                        self._call("run", text="id", timeout=MAX_POLL_WAIT_MS)
+                    )
+                    await asyncio.sleep(0.1)
+                    await exec_tool._finalize_background_run(
+                        self.registry, session, MagicMock(wait=wait)
+                    )
+                    return await run, await self._call("poll")
+
+                run, poll = asyncio.run(scenario())
+
+                finished = self.registry.get_finished_session("term01")
+                assert (finished.status, finished.exit_code) == ("failed", None)
+                for result in (run, poll):
+                    assert "Process exited with an unknown status." in result.output
+                    assert "code 0" not in result.output
+                    assert result.metadata["status"] == "failed"
+                    assert result.metadata["exit_code"] is None
+
+    def test_run_and_poll_report_the_recorded_ending(self):
+        for code, signal, status, ending in (
+            (3, None, "failed", "Process exited with code 3."),
+            (1, None, "killed", "Process exited with code 1."),
+            (None, 9, "killed", "Process exited with signal 9."),
+            (None, None, "killed", "Process was killed."),
+        ):
+            with self.subTest(code=code, signal=signal, status=status):
+                self.registry.delete_session("term01")
+                session = _create_terminal_session(self.registry, (0, "id\r\n"))
+
+                async def scenario():
+                    asyncio.get_running_loop().call_later(
+                        0.1, self.registry.mark_exited, session, code, signal, status
+                    )
+                    return await self._call("run", text="id"), await self._call("poll")
+
+                for result in asyncio.run(scenario()):
+                    assert ending in result.output
+                    assert result.metadata["status"] == status
+                    assert result.metadata["exit_code"] == code
 
 
 _PROMPT_PROGRAM = """
@@ -923,5 +1234,55 @@ def test_run_drives_a_real_terminal(steps, tmp_path: Path) -> None:
                 assert time.monotonic() - begun < 15
         finally:
             await supervisor.shutdown()
+
+    asyncio.run(scenario())
+
+
+_CLOSED_STDIN_PROGRAM = """
+import os, time
+os.close(0)
+print("closed", flush=True)
+time.sleep(60)
+"""
+
+
+def test_write_reports_a_pipe_that_a_real_child_closed(tmp_path: Path) -> None:
+    program = tmp_path / "closed.py"
+    program.write_text(_CLOSED_STDIN_PROGRAM, encoding="utf-8")
+    registry, supervisor = SessionRegistry(job_ttl_s=60), ProcessSupervisor()
+    tool = ProcessTool(registry=registry, supervisor=supervisor)
+
+    async def scenario() -> None:
+        closed = asyncio.Event()
+
+        def on_stdout(chunk: str) -> None:
+            if "closed" in chunk:
+                closed.set()
+
+        # The shell would hold the pipe's read end open as well.
+        with patch(
+            "kerkov.core.process.child_adapter._create_subprocess",
+            lambda argv, command, shell, kwargs: asyncio.create_subprocess_exec(
+                sys.executable, str(program), **kwargs
+            ),
+        ):
+            managed = await supervisor.spawn(
+                command="ignored", mode="child", run_id="pipe01", on_stdout=on_stdout
+            )
+        session = _create_session(session_id="pipe01")
+        session.stdin = managed.stdin
+        registry.add_session(session)
+        wait = asyncio.create_task(managed.wait())
+        try:
+            await asyncio.wait_for(closed.wait(), 30)
+            for _ in range(3):
+                result = await tool.run(
+                    ProcessToolParams(action="write", session_id="pipe01", data="one")
+                )
+                assert result.success is False
+                assert "stopped accepting input" in result.error
+        finally:
+            await supervisor.shutdown()
+            await wait
 
     asyncio.run(scenario())

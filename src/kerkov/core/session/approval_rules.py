@@ -281,6 +281,7 @@ class AllowRuleChoice(BaseModel):
 
     label: str
     rule: ApprovalRule
+    exact: bool
 
     @property
     def rule_string(self) -> str:
@@ -322,7 +323,7 @@ def exact_allow_rule(
     parameter that identifies the call but carries a secret inside it.
     """
     scope = tool.approval_scope(params)
-    if not scope.saveable:
+    if not scope.saveable or not scope.offers_exact:
         return None
     filled = with_param_defaults(tool, params)
     if filled is None:
@@ -355,35 +356,40 @@ def allow_rule_choices(
 ) -> List[AllowRuleChoice]:
     """Return the saveable allow rules for a call, broadest first.
 
-    The exact rule is always last; invalid targets or params offer no saved rules.
-    The broad rule is dropped when it would read as the same grant.
+    The exact rule is last when the tool offers one; invalid targets or params
+    offer no saved rules. The broad rule is dropped when it would read as the
+    same grant.
     """
     choices: List[AllowRuleChoice] = []
     exact = exact_allow_rule(tool, params)
-    if exact is None:
-        return choices
-
     broad = broad_allow_rule(tool, params)
+    if exact is None:
+        if (
+            broad is None
+            or tool.approval_scope(params).offers_exact
+            or with_param_defaults(tool, params) is None
+        ):
+            return choices
+        return [_broad_choice(tool, broad)]
+
     # Compare what the call sent: a broad rule that differs from the exact one
     # only by the defaults the exact one pins would read as the same grant. The
     # whole tool never does, unless the exact rule pins nothing either.
     sent = {k: v for k, v in exact.params.items() if k in params}
     if broad is not None and broad.params != (sent or exact.params):
-        choices.append(
-            AllowRuleChoice(
-                label=(
-                    f"any {tool.name} call"
-                    if not broad.params
-                    else f"any matching {tool.name} call"
-                ),
-                rule=broad,
-            )
-        )
+        choices.append(_broad_choice(tool, broad))
 
     # A rule that pins nothing is the whole tool; say so.
     label = "this exact call" if exact.params else f"any {tool.name} call"
-    choices.append(AllowRuleChoice(label=label, rule=exact))
+    choices.append(AllowRuleChoice(label=label, rule=exact, exact=True))
     return choices
+
+
+def _broad_choice(tool: "BaseTool", rule: ApprovalRule) -> AllowRuleChoice:
+    matching = "matching " if rule.params else ""
+    return AllowRuleChoice(
+        label=f"any {matching}{tool.name} call", rule=rule, exact=False
+    )
 
 
 class ApprovalRulesEngine:
@@ -468,12 +474,16 @@ class ApprovalRulesEngine:
         A call that fails validation is evaluated as sent; it will not run.
         A deny for any call this one implies denies it; an allow does not carry over.
         """
-        filled = with_param_defaults(tool, params)
-        call = params if filled is None else filled
-        for implied in tool.implied_calls(call):
-            if self.evaluate(tool.name, implied) == "deny":
+        for implied in tool.implied_calls(params):
+            if self._evaluate_filled(tool, implied) == "deny":
                 return "deny"
-        return self.evaluate(tool.name, call)
+        return self._evaluate_filled(tool, params)
+
+    def _evaluate_filled(
+        self, tool: "BaseTool", params: Dict[str, Any]
+    ) -> Optional[RuleAction]:
+        filled = with_param_defaults(tool, params)
+        return self.evaluate(tool.name, params if filled is None else filled)
 
     def evaluate(self, tool_name: str, params: Dict[str, Any]) -> Optional[RuleAction]:
         """Return ``'allow'``, ``'deny'``, or ``None`` (no match — caller should prompt).
@@ -500,9 +510,10 @@ class ApprovalRulesEngine:
     ) -> Optional[RuleAction]:
         for rule in rules:
             if _rule_matches(rule, tool_name, params):
+                # Names only: the values can hold secrets.
                 logger.debug(
-                    f"Rule matched: {rule.action} {rule.tool} for call "
-                    f"{render_call_string(tool_name, params)}"
+                    f"Rule matched: {rule.action} {rule.tool} for a call with "
+                    f"{sorted(params)}"
                 )
                 return rule.action
         return None

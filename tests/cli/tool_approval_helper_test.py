@@ -4,6 +4,7 @@ import asyncio
 import io
 import tempfile
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Optional
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -13,10 +14,18 @@ from rich.console import Console
 
 from kerkov.cli.tool_approval_helper import ToolApprovalCliHelper, ToolApprovalResult
 from kerkov.core.approval_scope import ApprovalScope
+from kerkov.core.process.session_registry import ProcessSession, SessionRegistry
 from kerkov.core.session.approval_mode_manager import ApprovalMode
-from kerkov.core.session.approval_rules import ApprovalRule, ApprovalRulesEngine
+from kerkov.core.session.approval_rules import (
+    ApprovalRule,
+    ApprovalRulesEngine,
+    default_approvals_source,
+    exact_allow_rule,
+    parse_rules,
+)
 from kerkov.tools.base_tool import ToolParams
 from kerkov.tools.http_tool import HTTPTool
+from kerkov.tools.process_tool import ProcessTool
 from kerkov.tools.write_tool import WriteTool
 
 
@@ -242,6 +251,77 @@ class NonInteractiveTest(unittest.TestCase):
             )
         )
         self.assertTrue(result.approved)
+
+
+class TerminalInputApprovalTest(unittest.TestCase):
+    """`process` input can be a password, and `run` also reads the session."""
+
+    SECRET = "hunter2-s3cret"
+    RUN = {"action": "run", "session_id": "s1", "text": f"login {SECRET}"}
+
+    def _approve(self, helper: ToolApprovalCliHelper, tool: ProcessTool, call: dict):
+        return asyncio.run(
+            helper.get_tool_usage_approval(tool, call, ApprovalMode.NORMAL)
+        )
+
+    def test_saving_a_run_keeps_its_text_out_of_the_rules_and_logs(self):
+        helper, tool = _create_helper(), ProcessTool()
+        helper.input_manager.takeover.return_value = nullcontext()
+        helper.input_manager.get_line = AsyncMock(return_value="3")
+        with tempfile.TemporaryDirectory() as tmp:
+            helper.set_workspace(Path(tmp))
+            with (
+                self.assertLogs("ToolApproval", level="DEBUG") as approval_logs,
+                self.assertLogs("ApprovalRules", level="DEBUG") as rule_logs,
+            ):
+                self.assertTrue(self._approve(helper, tool, self.RUN).approved)
+                # The saved rule now answers, so its match is logged too.
+                self.assertTrue(self._approve(helper, tool, self.RUN).approved)
+            approvals = Path(tmp) / "approvals.yaml"
+            saved = approvals.read_text(encoding="utf-8")
+            (rule,) = ApprovalRulesEngine.from_file(approvals).file_rules
+        helper.input_manager.get_line.assert_awaited_once()
+
+        self.assertEqual(rule, _allow_rule("process", action="run"))
+        self.assertNotIn(self.SECRET, saved)
+        logged = "\n".join(approval_logs.output + rule_logs.output)
+        self.assertIn("auto-approved by rule", logged)
+        self.assertIn("Rule matched: allow process", logged)
+        self.assertNotIn(self.SECRET, logged)
+
+    def test_a_denied_run_keeps_its_text_out_of_the_logs(self):
+        engine = ApprovalRulesEngine(file_rules=[_deny_rule("process", action="run")])
+        helper = _create_helper(engine)
+        with self.assertLogs("ToolApproval", level="DEBUG") as logs:
+            result = self._approve(helper, ProcessTool(), self.RUN)
+        self.assertTrue(result.denied_by_rule)
+        self.assertNotIn(self.SECRET, "\n".join(logs.output))
+
+    def test_denying_poll_for_a_session_keeps_run_from_reading_it(self):
+        registry = SessionRegistry(job_ttl_s=60)
+        session = ProcessSession(id="s1", command="sh", started_at=0, backgrounded=True)
+        session.stdin = MagicMock()
+        registry.add_session(session)
+        registry.append_output(session, "stdout", "pending notice")
+        engine = ApprovalRulesEngine.from_file(default_approvals_source())
+        engine.add_session_rule(_allow_rule("process", action="run"))
+        helper, tool = _create_helper(engine), ProcessTool(registry=registry)
+        self.assertTrue(self._approve(helper, tool, self.RUN).approved)
+
+        (written,) = parse_rules(
+            [{"deny": "process({'action': 'poll', 'session_id': 's1'})"}]
+        )
+        exact = exact_allow_rule(tool, {"action": "poll", "session_id": "s1"})
+        assert exact is not None
+        for deny in (written, exact.model_copy(update={"action": "deny"})):
+            with self.subTest(deny=deny.params):
+                engine.clear_session_rules()
+                engine.add_session_rule(_allow_rule("process", action="run"))
+                engine.add_session_rule(deny)
+                self.assertTrue(self._approve(helper, tool, self.RUN).denied_by_rule)
+
+        self.assertEqual(session.stdin.mock_calls, [])
+        self.assertEqual(registry.drain_display(session), "pending notice")
 
 
 class SessionRuleTest(unittest.TestCase):

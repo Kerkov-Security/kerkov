@@ -101,6 +101,10 @@ in the arguments (a directory, a host, an HTTP method). Values that vary per
 call or would leak secrets into the rules file (a request body, headers, a
 timeout) are never written into a saved rule.
 
+Text typed into a `process` session could be a password, so it is never saved
+either. A call that types something offers only the rule for its action, such as
+any `run`, and not "this exact call".
+
 "This exact call" also records the default of every parameter the call left
 out, so it matches only a call that would run the same way. For example, an
 `exec` approved with no `workdir` does not also allow the same command in
@@ -134,7 +138,8 @@ workspace. The exception is Kerkov's own secrets at their default locations
 state `auth.json` and `auth-plan.json` in `data/providers/codex/`), which are
 denied.
 
-Denying the `process` action `paste` or `submit` also denies `run`, which does both.
+Denying the `process` action `paste`, `submit` or `poll` also denies `run`, which does
+all three.
 
 Deny rules bind [delegated agents](../reference/tools/delegate.md) too, in every
 mode except `yolo`. An agent approves its other calls itself, without asking you:
