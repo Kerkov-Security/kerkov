@@ -126,6 +126,8 @@ class Fixture:
     skill: Optional[str] = None
     # Synthetic MCP servers and how many tools each has.
     mcp: Dict[str, int] = field(default_factory=dict)
+    # Context window that compacts the conversation; None never compacts.
+    window: Optional[int] = None
 
 
 class Workbench:
@@ -248,8 +250,43 @@ class Workbench:
             self.tool_names,
             self.skills.get_catalog_summary(),
             self.agents.get_index_summary(self.disabled),
-            Verbosity.NORMAL,
+            # `standard` in revisions from before the level was renamed.
+            getattr(Verbosity, "NORMAL", None) or Verbosity("standard"),
         )
+
+    def turn_settings(self) -> Dict[str, Any]:
+        """The tools and turn-completion rules a front end gives a main turn.
+
+        A revision from before turn completion ends a turn at the first reply
+        without a tool call, as its front ends did.
+        """
+        try:
+            from kerkov.core.session.continuation import Continuation
+            from kerkov.tools.end_turn_tool import offered_tools
+        except ImportError:
+            return {"tools": self.tools}
+        return {
+            "tools": offered_tools(self.tools, Continuation.AUTO),
+            "continuation": Continuation.AUTO,
+            "check_completion": True,
+        }
+
+    def compaction(self) -> Dict[str, Any]:
+        """The tracker and compactor for the fixture's window, if it has one."""
+        if self.fixture.window is None:
+            return {}
+        from kerkov.context.context_compactor import ContextCompactor
+        from kerkov.context.token_tracker import TokenTracker
+
+        tracker = TokenTracker()
+        compactor = ContextCompactor(
+            token_tracker=tracker,
+            max_context_tokens=self.fixture.window,
+            threshold_pct=self.config.compaction_threshold_pct,
+            summary_reserve_tokens=self.config.summary_reserve_tokens,
+            ledger_active=self.ledger is not None,
+        )
+        return {"token_tracker": tracker, "compactor": compactor}
 
     @property
     def mode(self) -> Any:

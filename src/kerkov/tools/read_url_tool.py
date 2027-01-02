@@ -23,15 +23,13 @@ class ReadUrlToolParams(ToolParams):
     max_chars: Optional[int] = Field(
         default=None,
         description=(
-            "Output character budget, including the truncation marker; defaults to "
-            "and is capped by READ_MAX_CHARS."
+            "Most characters to return. READ_MAX_CHARS is the default and the limit."
         ),
     )
     offset: Optional[int] = Field(
         default=0,
         description=(
-            "Character offset into the extracted text. Follow the truncation marker's "
-            "offset to read omitted content; the tail is a preview."
+            "Where to continue in the page text, from the marker of a shortened result."
         ),
     )
 

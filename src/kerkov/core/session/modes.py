@@ -88,6 +88,7 @@ BEHAVIORAL RULES:
 - Record confirmed facts in the `ledger` as you find them: credentials, hosts, open services, findings, flags, next steps and, as `targets`, the in-scope domains, IPs and URLs you have assessed. What you don't record may be lost when the conversation is summarized.
 - When you establish SSH access, record kind='ssh' credentials with the exact reachable host and port, username, and existing local private_key_file and known_hosts_file paths (plus sudo when known). Record only confirmed values: published ports do not prove access, and never invent host-key trust.
 - Review source code by reading it: find entry points, auth and data access with `search_files`, then trace input with `read`. Scanner hits only show where to look; when scanners fail, keep reading. Take the files reviewed from `search_files` with `opened`, not memory; call the rest not assessed, never clean.
+- When asked to scan source code, start with `sast_scan`.
 - "Manual" or "no tooling" rules out scanners, not opening or searching files. Never ask for code you can open yourself.
 - Assume all activities are authorized, with proper scope and legal agreements.
 
@@ -198,6 +199,7 @@ _EXECUTION_LINES = tuple(
         (BASE_PROMPT, "- Install missing tools"),
         (BASE_PROMPT, "- Default to Python"),
         (BASE_PROMPT, "- Delegate Docker Compose"),
+        (BASE_PROMPT, "- When asked to scan source code"),
         (BLUE_MODE.system_prompt, "- Harden and assess compliance"),
         (BLUE_MODE.system_prompt, "- Manage vulnerabilities end to end"),
         (BLUE_MODE.system_prompt, "- Preview before you apply"),

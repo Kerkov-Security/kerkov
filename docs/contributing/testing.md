@@ -130,10 +130,13 @@ verbosity levels, catalog sizes or fixture names stop the comparison.
 
 The benchmark uses the Codex tool converter and the assembled instructions,
 including connection guidance when applicable. It isolates settings, uses fake
-keys and loads seven bundled skills and six profiles. The simulated Windows host
-runs `cmd` without elevation and lacks `r2` and `sqlmap`. These choices reproduce
-the totals in [#588](https://github.com/Kerkov-Security/kerkov/issues/588).
+keys and loads the eight bundled skills and seven profiles. It counts `end_turn` and the
+turn-completion policy of the default `auto` continuation. The simulated Windows host
+runs `cmd` without elevation and lacks `r2` and `sqlmap`.
 The script never runs an application tool or contacts a provider.
+
+The first baseline, from [#588](https://github.com/Kerkov-Security/kerkov/issues/588),
+had seven skills, six profiles and no turn completion:
 
 | Fixture at `2061dde4` | Tools | Tool tokens | System tokens | Fixed tokens |
 |---|---:|---:|---:|---:|

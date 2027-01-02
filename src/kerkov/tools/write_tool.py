@@ -60,11 +60,11 @@ def _overwrite(path: Path, content: str, cancelled: Event) -> int:
 
 
 class WriteToolParams(ToolParams):
-    file_path: str = Field(description="Path to the file to write")
-    content: str = Field(description="Content to write to the file")
+    file_path: str = Field(description="File to write")
+    content: str = Field(description="Text to write")
     append: Optional[bool] = Field(
         default=None,
-        description="If true, append to file instead of overwriting (optional, default false)",
+        description="Add to the end of the file instead of replacing it",
     )
 
 
@@ -75,11 +75,9 @@ class WriteTool(BaseTool):
         super().__init__(
             name="write",
             description=(
-                "Write content to a file. Relative paths are written under the "
-                "active engagement workspace by default; absolute paths are "
-                "honored as explicit user paths. Can create new files or "
-                "overwrite existing ones. Use 'append' parameter to append to "
-                "existing files instead of overwriting."
+                "Write a text file, creating or replacing it. Relative paths "
+                "resolve in the engagement workspace; absolute paths are used "
+                "as given."
             ),
         )
         self.write_tool_enabled = write_tool_enabled

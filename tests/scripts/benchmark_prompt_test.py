@@ -6,6 +6,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from kerkov.core.conversation_engine import CONFIRMED_CONNECTION_INSTRUCTIONS
+from kerkov.core.session.continuation import CONTINUATION_PROMPTS, Continuation
+from kerkov.core.turn_completion import END_TURN_TOOL_NAME
 from kerkov.tools.tool_groups import TOOL_GROUPS
 from kerkov.tools.tool_suite import EXECUTION_TOOLS, WRITE_TOOLS
 from kerkov.web.runtime.events import WebEventBus
@@ -13,8 +15,9 @@ from kerkov.web.runtime.session import WebKerkovSession
 from scripts.benchmark_prompt import benchmark, fixed_fixture
 from tests.web.web_runtime_test import _config, _FakeProvider
 
-# Raise this only after reading the per-tool counts: every request pays for it.
-PURPLE_CHARACTER_LIMIT = 25_100
+# About 6,000 tokens. Raise it only after reading the per-tool counts: every request
+# pays for it.
+PURPLE_CHARACTER_LIMIT = 26_700
 SPECIALIST_TOOLS = {name for group in TOOL_GROUPS for name in group.tools}
 
 
@@ -26,10 +29,10 @@ def test_measures_assembled_instructions_and_codex_tools_once() -> None:
         return len(inputs) - 1
 
     report = benchmark(record)
-    assert (report["skills"], report["profiles"]) == (7, 7)
+    assert (report["skills"], report["profiles"]) == (8, 7)
     fixtures = report["fixtures"]
     full = fixtures["purple"]
-    assert len(full["tools"]) == 15 and "load_tools" in full["tools"]
+    assert len(full["tools"]) == 16 and "load_tools" in full["tools"]
     assert set(full["deferred"]) == SPECIALIST_TOOLS
     assert not full["unavailable"]
     assert full["fixed_tokens"] == full["system_tokens"] + full["tools_tokens"]
@@ -37,6 +40,9 @@ def test_measures_assembled_instructions_and_codex_tools_once() -> None:
     guidance = CONFIRMED_CONNECTION_INSTRUCTIONS.strip()
     assert system.count(guidance) == 1
     assert inputs[full["sections"]["connections"]] == guidance
+    completion = CONTINUATION_PROMPTS[Continuation.AUTO]
+    assert system.count(completion) == 1
+    assert inputs[full["sections"]["completion"]] == completion
     assert all(inputs[i] and inputs[i] in system for i in full["sections"].values())
     raw = inputs[full["tools_tokens"]]
     rows = json.loads(raw)
@@ -62,6 +68,8 @@ def test_measures_assembled_instructions_and_codex_tools_once() -> None:
         assert guidance not in inputs[fixtures[case]["system_tokens"]]
     assert not EXECUTION_TOOLS & set(gated["deferred"])
     assert fixtures["analysis"]["deferred"] == []
+    assert END_TURN_TOOL_NAME in fixtures["analysis"]["unavailable"]
+    assert "completion" not in fixtures["analysis"]["sections"]
 
 
 def test_the_fixed_prompt_stays_within_its_budget() -> None:
@@ -86,7 +94,8 @@ def test_the_fixture_registers_what_a_console_session_registers(
         session.close()
 
     full = benchmark(len)["fixtures"]["purple"]
-    assert {*full["tools"], *full["deferred"]} == registered
+    # The kernel adds `end_turn` to each turn; the session never registers it.
+    assert {*full["tools"], *full["deferred"]} == registered | {END_TURN_TOOL_NAME}
 
 
 def test_fixture_ignores_local_settings_and_host(tmp_path: Path) -> None:

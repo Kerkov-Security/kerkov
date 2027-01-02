@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SKILLS = (
     "htb-machine-setup",
     "htb-machine-solve",
+    "kerkov-help",
     "localhost-scan",
     "r2-analyze",
     "sqli-union",
@@ -113,11 +114,13 @@ def _fixture(
         QuietSink,
     )
     from kerkov.core.knowledge_base.findings_ledger import FindingsLedger
+    from kerkov.core.session.continuation import CONTINUATION_PROMPTS, Continuation
     from kerkov.core.session.system_prompt import build_system_prompt
     from kerkov.core.session.verbosity_manager import Verbosity
     from kerkov.core.session.verbosity_prompts import VERBOSITY_MARKER
     from kerkov.models.basic_models import Message
     from kerkov.providers.codex.provider import CodexProvider
+    from kerkov.tools.end_turn_tool import offered_tools
     from kerkov.tools.ledger_tool import LedgerTool
     from kerkov.tools.load_tools_tool import LoadToolsTool
     from kerkov.tools.recall_tool import RecallTool
@@ -170,20 +173,27 @@ def _fixture(
             "agents": index,
             "verbosity": prompt[prompt.rindex(VERBOSITY_MARKER) :].strip(),
         }
+    # Agents end with `report`, so only a main turn gets the completion policy.
+    continuation = None if mode is None else Continuation.AUTO
     session = LoopSession(
         provider=provider,
         history=[Message(role="system", content=prompt)],
-        tools=tools,
+        tools=tools if continuation is None else offered_tools(tools, continuation),
         approval=Mock(spec=ApprovalStrategy),
         output=QuietSink(),
         max_iterations=1,
         ledger=ledger,
+        continuation=continuation,
     )
     messages = ConversationEngine()._messages_for_provider(session)
     system = provider._extract_instructions(messages)
-    sections["connections"] = messages[0].content.removeprefix(prompt).strip()
+    policies = messages[0].content.removeprefix(prompt).strip()
+    if continuation is not None:
+        sections["completion"] = CONTINUATION_PROMPTS[continuation]
+        policies = policies.removesuffix(sections["completion"]).strip()
+    sections["connections"] = policies
     visible = session.visible_tools
-    deferred = sorted({t.name for t in tools} - {t.name for t in visible})
+    deferred = sorted({t.name for t in session.tools} - {t.name for t in visible})
     return _Fixture(provider, visible, system, sections, deferred)
 
 
