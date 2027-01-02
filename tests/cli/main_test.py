@@ -19,6 +19,7 @@ from kerkov.cli.kerkov_cli import KerkovCLI
 from kerkov.core.config_manager import ConfigManager
 from kerkov.core.engagement.engagement_restore import EngagementRestoreError
 from kerkov.core.engagement.engagement_store import EngagementStore
+from kerkov.core.session.approval_mode_manager import ApprovalMode
 from kerkov.core.session.modes import ModeType
 from kerkov.models.basic_models import LLMResponse
 from kerkov.providers.base_provider import FailureReason
@@ -27,6 +28,7 @@ from kerkov.providers.codex import CodexAccessError, CodexModelNotAvailableError
 
 def _create_mock_cli() -> MagicMock:
     cli = MagicMock()
+    cli.startup_approval_mode = None
     cli._initialize_provider = AsyncMock()
     cli.start_mcp = AsyncMock()
     cli.prompt_missing_mcp_keys = AsyncMock()
@@ -714,6 +716,70 @@ class OneShotStatusTest(unittest.TestCase):
         ):
             main.main()
 
+    def test_resume_honors_explicit_approval_without_rewriting_the_transcript(
+        self,
+    ) -> None:
+        store = self.cli.engagement_store
+        saved = store.start_engagement("purple", "test", "normal", "yolo")
+        store.detach()
+        output = StringIO()
+        with (
+            patch.object(self.cli, "console", Console(file=output, width=160)),
+            patch.object(self.cli, "run", new_callable=AsyncMock) as run,
+            patch("kerkov.core.update_check.start_update_check", return_value=None),
+        ):
+            self._run("--resume", saved, "--approval", "normal")
+        run.assert_awaited_once()
+        self.assertIn("The saved approval mode is yolo", output.getvalue())
+        self.assertIn("/approval normal", output.getvalue())
+        self.assertEqual(self.cli.approval_mode_manager.current, ApprovalMode.NORMAL)
+        self.assertEqual(
+            store.read_snapshot(saved).engagement.metadata.approval_mode, "yolo"
+        )
+        asyncio.run(self.cli.restore_engagement(saved, clear_session_rules=True))
+        self.assertEqual(self.cli.approval_mode_manager.current, ApprovalMode.YOLO)
+
+    def test_continue_with_no_flag_uses_the_saved_approval(self) -> None:
+        store = self.cli.engagement_store
+        store.start_engagement("purple", "test", "normal", "strict")
+        store.detach()
+        self._run("--continue", "--message", "/mode")
+        self.assertEqual(self.cli.approval_mode_manager.current, ApprovalMode.STRICT)
+
+    def test_resume_warns_when_saved_yolo_is_restored(self) -> None:
+        store = self.cli.engagement_store
+        saved = store.start_engagement("purple", "test", "normal", "yolo")
+        store.detach()
+        output = StringIO()
+        with (
+            patch.object(self.cli, "console", Console(file=output, width=160)),
+            patch.object(self.cli, "run", new_callable=AsyncMock),
+            patch("kerkov.core.update_check.start_update_check", return_value=None),
+        ):
+            self._run("--resume", saved)
+        self.assertIn("Tool approvals are disabled", output.getvalue())
+        self.assertEqual(self.cli.approval_mode_manager.current, ApprovalMode.YOLO)
+
+    def test_continue_honors_yolo_shorthand_for_this_launch_only(self) -> None:
+        store = self.cli.engagement_store
+        saved = store.start_engagement("purple", "test", "normal", "strict")
+        store.detach()
+        self._run("--continue", "--yolo", "--message", "/mode")
+        self.assertEqual(self.cli.approval_mode_manager.current, ApprovalMode.YOLO)
+        self.assertEqual(
+            store.read_snapshot(saved).engagement.metadata.approval_mode, "strict"
+        )
+
+    def test_startup_override_cannot_hide_invalid_saved_approval(self) -> None:
+        store = self.cli.engagement_store
+        saved = store.start_engagement("purple", "test", "normal", "invalid")
+        store.detach()
+        with self.assertRaises(SystemExit) as caught:
+            self._run("--resume", saved, "--approval", "normal", "--message", "hello")
+        self.assertEqual(caught.exception.code, 1)
+        self.assertIsNone(store.engagement_id)
+        self.provider.complete.assert_not_awaited()
+
     def test_missing_provider_fails_a_prompt_but_allows_local_commands(self) -> None:
         self.cli.provder_manager.clear_provider()
         with self.assertRaises(SystemExit) as caught:
@@ -840,7 +906,7 @@ class ResumeEntryPointTest(unittest.TestCase):
         asyncio.run(main._run_cli(cli, self.conversation))
 
         cli.restore_engagement.assert_called_once_with(
-            self.conversation, one_shot=False
+            self.conversation, one_shot=False, approval_override=None
         )
         cli.run.assert_awaited_once_with()
 

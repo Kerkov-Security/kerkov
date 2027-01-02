@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from kerkov.core.automation.ansible import (
     AnsibleExecutor,
@@ -98,16 +98,17 @@ class AnsibleToolTest(unittest.TestCase):
             self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
 
     def test_invalid_optional_role_warnings_do_not_leak_into_recap(self):
-        for value in (None, "private", True, -1, 0, 3):
+        marker = "private-role-warning"
+        for value in (None, marker, True, -1, 0, 3):
             self.executor.summary["role_warnings"] = {
                 "count": value,
                 "reboot_required": True,
-                "message": "private",
+                "message": marker,
             }
             result = asyncio.run(self.tool.execute(self.params))
             self.assertTrue(result.success)
             self.assertNotIn("role_warnings", result.metadata)
-            self.assertNotIn("private", result.output)
+            self.assertNotIn(marker, result.output)
 
     def test_local_role_counts_only_completed_visible_warning_tasks(self):
         binary = ansible_binary()
@@ -258,6 +259,83 @@ class AnsibleToolTest(unittest.TestCase):
         self.assertEqual(
             result.error, "Ansible reported 1 failed task. See the saved log."
         )
+
+    def test_apt_lock_hint_requires_a_failed_recap_and_a_boolean(self):
+        self.executor.summary["apt_lock_busy"] = True
+        result = asyncio.run(self.tool.execute(self.params))
+        self.assertTrue(result.success)
+        self.assertNotIn("apt_lock_busy", result.output)
+        self.executor.summary["hosts"] = {"first": _recap(failures=1)}
+        result = asyncio.run(self.tool.execute(self.params))
+        self.assertFalse(result.success)
+        self.assertIn("APT could not acquire the package lock", result.error)
+        self.executor.summary["apt_lock_busy"] = "private-lock-message"
+        result = asyncio.run(self.tool.execute(self.params))
+        self.assertNotIn("APT", result.error)
+        self.assertNotIn("private-lock-message", result.output)
+
+    def test_repository_hint_requires_a_failed_recap_and_a_boolean(self):
+        self.executor.summary["dnf_repo_unavailable"] = True
+        result = asyncio.run(self.tool.execute(self.params))
+        self.assertTrue(result.success)
+        self.assertNotIn("dnf_repo_unavailable", result.output)
+        self.executor.summary["hosts"] = {"first": _recap(failures=1)}
+        result = asyncio.run(self.tool.execute(self.params))
+        self.assertFalse(result.success)
+        self.assertIn("DNF could not load package repository metadata", result.error)
+        self.assertIn("mirrors", result.error)
+        self.executor.summary["dnf_repo_unavailable"] = "private-repo"
+        result = asyncio.run(self.tool.execute(self.params))
+        self.assertNotIn("DNF", result.error)
+        self.assertNotIn("private-repo", result.output)
+
+    def test_package_diagnostics_respect_hidden_and_ignored_failures(self):
+        try:
+            from kerkov.config.ansible.callbacks.kerkov_summary import CallbackModule
+        except ModuleNotFoundError as exc:
+            if exc.name == "ansible":
+                self.skipTest("Ansible is not installed")
+            raise
+        for action, resolved, hide, censor, ignored, expected in (
+            ("ansible.builtin.apt", None, False, False, False, True),
+            ("ansible.builtin.package", None, False, False, False, True),
+            ("apt", "ansible.builtin.apt", False, False, False, True),
+            ("package", None, False, False, False, True),
+            ("ansible.legacy.apt", None, False, False, False, True),
+            ("dnf", "ansible.builtin.dnf", False, False, False, True),
+            ("dnf5", None, False, False, False, True),
+            ("package", "ansible.legacy.dnf", False, False, False, True),
+            ("dnf", "custom.collection.dnf", False, False, False, False),
+            ("dnf", None, True, False, False, False),
+            ("apt", "custom.collection.apt", False, False, False, False),
+            ("apt", None, True, False, False, False),
+            ("package", None, False, True, False, False),
+            ("apt", None, False, False, True, False),
+            ("command", None, False, False, False, False),
+        ):
+            callback = CallbackModule()
+            result = Mock()
+            result._task.action = action
+            result._task.resolved_action = resolved
+            result._task.no_log = hide
+            result._host.get_name.return_value = "host"
+            result._task.get_name.return_value = "Install package"
+            result._result = {
+                "_ansible_no_log": censor,
+                "msg": "Failed to download metadata for repo 'private-repo': No URLs in mirrorlist",
+                "stderr": "E: Unable to acquire the dpkg frontend lock (private-path)",
+            }
+            callback.v2_runner_on_failed(result, ignore_errors=ignored)
+            module = (resolved or action).split(".")[-1]
+            self.assertIs(
+                callback.apt_lock_busy, expected and module in {"apt", "package"}
+            )
+            self.assertIs(
+                callback.dnf_repo_unavailable,
+                expected and module in {"dnf", "dnf5", "package"},
+            )
+            self.assertNotIn("private-repo", json.dumps(callback.failures))
+            self.assertNotIn("private-path", json.dumps(callback.failures))
 
     def test_default_recap_fits_engine_output_limit(self):
         self.executor.summary["hosts"] = {

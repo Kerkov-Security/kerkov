@@ -7,6 +7,7 @@ import contextlib
 import json
 import secrets
 import uuid
+from collections.abc import Iterator
 from typing import Any, Optional
 
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
@@ -23,7 +24,7 @@ from kerkov.web.runtime.compliance import (
     read_evidence,
 )
 from kerkov.web.runtime.engagements import ENGAGEMENT_REQUESTS
-from kerkov.web.runtime.events import WebEventBus
+from kerkov.web.runtime.events import WebEventBus, build_event
 from kerkov.web.runtime.htb import handle_htb_message
 from kerkov.web.runtime.lab_catalogs import LAB_CATALOG_REQUESTS, LabCatalogs
 from kerkov.web.runtime.lab_controls import LAB_REQUESTS
@@ -46,6 +47,9 @@ MAX_MESSAGE_ID_CHARS = 128
 MAX_PROVIDER_REQUESTS = 4
 MAX_AGENT_REQUESTS = 8
 MAX_QUEUED_MESSAGES = 20
+MAX_EVENT_BYTES = 1024 * 1024
+# Leave room for the envelope and worst-case JSON escaping of the ASCII slice.
+EVENT_CHUNK_CHARS = 480 * 1024
 PROVIDER_MUTATIONS = {
     "provider.switch",
     "provider.configure",
@@ -68,6 +72,25 @@ APPROVAL_DECISIONS = {
 }
 
 
+def _event_frames(event: dict[str, Any]) -> Iterator[str]:
+    """Keep each outgoing message within Daphne's default 1 MiB limit."""
+    encoded = json.dumps(event, ensure_ascii=True)
+    if len(encoded) <= MAX_EVENT_BYTES:
+        yield encoded
+        return
+    event_id = uuid.uuid4().hex
+    count = (len(encoded) + EVENT_CHUNK_CHARS - 1) // EVENT_CHUNK_CHARS
+    for index in range(count):
+        start = index * EVENT_CHUNK_CHARS
+        payload = {
+            "id": event_id,
+            "index": index,
+            "count": count,
+            "data": encoded[start : start + EVENT_CHUNK_CHARS],
+        }
+        yield json.dumps(build_event("transport.chunk", payload))
+
+
 class ConsoleConsumer(AsyncJsonWebsocketConsumer):
     """WebSocket transport for one browser-owned Kerkov runtime session."""
 
@@ -79,6 +102,7 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
         self._active_message_id: Optional[str] = None
         self._message_interrupt: Optional[EventInterrupt] = None
         self._workflow_running = False
+        self._disconnecting = False
         # After Stop, finished agents wait for the operator's next message.
         self._reports_paused = False
         self._provider_tasks: set[asyncio.Task[None]] = set()
@@ -115,6 +139,8 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
             await read_compliance_details(self.session, pending, self._review_evidence)
 
     async def disconnect(self, close_code: int) -> None:
+        # Agents and task callbacks can finish while the first cleanup awaits.
+        self._disconnecting = True
         if self.session is not None:
             # Before the first await, during which a running turn could read what
             # is queued, or end and start the next turn on it.
@@ -203,6 +229,11 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
             return
 
         event_type = content.get("type")
+        if not isinstance(event_type, str):
+            self.bus.emit(
+                "error", {"detail": "Unsupported event type. Expected a string."}
+            )
+            return
 
         if event_type in LAB_CATALOG_REQUESTS:
             self._lab_catalogs = self.session.lab_controls.catalogs
@@ -254,7 +285,7 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
                 )
             return
 
-        if isinstance(event_type, str) and event_type in ENGAGEMENT_REQUESTS:
+        if event_type in ENGAGEMENT_REQUESTS:
             if len(self._engagement_tasks) >= 4 or self._engagement_mutation_pending():
                 self.bus.emit(
                     "engagement.error",
@@ -284,7 +315,7 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
                 task.add_done_callback(self._start_next_turn)
             return
 
-        if isinstance(event_type, str) and event_type in AGENT_REQUESTS:
+        if event_type in AGENT_REQUESTS:
             if self._engagement_mutation_pending():
                 self.session.agents.reject(content, "Wait for the engagement to open.")
                 return
@@ -302,7 +333,7 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
             await self.session.handle_provider_message(content)
             return
 
-        if isinstance(event_type, str) and event_type in PROVIDER_REQUESTS:
+        if event_type in PROVIDER_REQUESTS:
             if len(self._provider_tasks) >= MAX_PROVIDER_REQUESTS or (
                 event_type in PROVIDER_MUTATIONS
                 and (
@@ -713,7 +744,8 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
         too, so the two never start one each.
         """
         if (
-            self.bus is None
+            self._disconnecting
+            or self.bus is None
             or self.session is None
             or self._turn_running()
             or self._engagement_mutation_pending()
@@ -912,4 +944,5 @@ class ConsoleConsumer(AsyncJsonWebsocketConsumer):
         if bus is None:
             return
         while True:
-            await self.send_json(await bus.next_event())
+            for frame in _event_frames(await bus.next_event()):
+                await self.send(text_data=frame)

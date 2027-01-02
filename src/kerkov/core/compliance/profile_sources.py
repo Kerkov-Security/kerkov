@@ -45,7 +45,7 @@ def profile_catalog() -> list[dict[str, str]]:
             "name": "RHEL 9 STIG",
             "publisher": "MITRE SAF",
             "platform": "Red Hat Enterprise Linux 9",
-            "description": "DISA checks for system services, storage, access controls, and audit policy.",
+            "description": "Assess with MITRE InSpec. Optionally apply the Ansible-Lockdown role as a whole.",
             "url": "https://github.com/mitre/redhat-enterprise-linux-9-stig-baseline",
         },
         {

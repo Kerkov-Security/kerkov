@@ -775,6 +775,61 @@ def test_outcome_count_shortcut_clears_search_and_impact(dashboard, tmp_path):
     )
 
 
+def test_control_table_retries_while_verification_is_being_saved(dashboard):
+    page = dashboard
+    record = _show_record(page)
+    record["request"]["action"] = "apply"
+    record["before"] = {
+        "report_artifact": "/workspace/before.json",
+        "report_sha256": "a" * 64,
+        "counts": {"failed": 2},
+    }
+    emit(page, "compliance.updated", {"context_id": "context-1", "run": record})
+    before = last_request(page, "compliance.controls")
+    assert before["report_hashes"] == ["a" * 64, None]
+
+    record["after"] = {
+        "report_artifact": "/workspace/after.json",
+        "report_sha256": "b" * 64,
+        "counts": {"failed": 1},
+    }
+    emit(page, "compliance.updated", {"context_id": "context-1", "run": record})
+    emit(page, "compliance.controls", {**before, "controls": record["controls"]})
+    page.wait_for_function(
+        "window.testSocket.sent.filter(message => message.type === 'compliance.controls').length === 2"
+    )
+    first = last_request(page, "compliance.controls")
+    assert first["report_hashes"] == ["a" * 64, "b" * 64]
+    emit(
+        page, "compliance.controls", {**first, "retry_after_ms": 10, "detail": "Saving"}
+    )
+    page.wait_for_function(
+        "window.testSocket.sent.filter(message => message.type === 'compliance.controls').length === 3"
+    )
+    expect(page.locator("#compliance-controls tr")).to_have_count(0)
+    retry = last_request(page, "compliance.controls")
+    assert retry["request_id"] != first["request_id"]
+    assert retry["report_hashes"] == first["report_hashes"]
+    assert retry["query"] == first["query"]
+    emit(
+        page,
+        "compliance.controls",
+        {
+            **retry,
+            "controls": [{**record["controls"][0], "after": "failed"}],
+            "total": 2,
+            "matched": 1,
+            "page": 1,
+            "pages": 1,
+            "page_size": 50,
+        },
+    )
+    expect(page.locator("#compliance-page-summary")).to_contain_text(
+        "1 matching checks"
+    )
+    expect(page.locator("#compliance-controls td:last-child")).to_have_text("failed")
+
+
 def test_complete_browser_discards_old_search_and_run_responses(dashboard):
     page = dashboard
     record = _show_record(page)

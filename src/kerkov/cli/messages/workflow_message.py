@@ -40,8 +40,14 @@ class WorkflowMessage(UserMessage):
         try:
             command, *args = shlex.split(self.raw_input)
             if command.lower() == "/assess":
-                if args and (args[0].lower() != "restart" or len(args) > 2):
-                    raise ValueError("Use /assess or /assess restart [run-id].")
+                if args and (
+                    args[0].lower() not in {"restart", "fix", "review"} or len(args) > 2
+                ):
+                    raise ValueError(
+                        "Use /assess, /assess fix, /assess review or /assess restart."
+                    )
+                if args and args[0].lower() == "review":
+                    args[0] = "show"
                 args = ["compliance", *(args or ["assess"])]
             if not args or (len(args) == 1 and args[0].lower() == "list"):
                 self._list(cli)

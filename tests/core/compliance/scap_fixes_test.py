@@ -1,4 +1,4 @@
-"""Verify automatic PCI DSS fixes preserve the workflow's SSH access."""
+"""Verify automatic OpenSCAP fixes preserve the workflow's SSH access."""
 
 from unittest.mock import Mock
 
@@ -6,7 +6,11 @@ import pytest
 import yaml
 
 from kerkov.core.compliance.review import ReviewEvidence
-from kerkov.core.compliance.scap_fixes import _review_reason, plan_scap_fixes
+from kerkov.core.compliance.scap_fixes import (
+    _apt_package_task,
+    _review_reason,
+    plan_scap_fixes,
+)
 
 
 @pytest.mark.parametrize(
@@ -19,7 +23,45 @@ from kerkov.core.compliance.scap_fixes import _review_reason, plan_scap_fixes
 def test_access_changes_require_manual_review(
     tmp_path, ssh_user, uses_sudo, access_rule
 ):
+    sensitive = {
+        "no_empty_passwords_etc_shadow",
+        "accounts_set_post_pw_existing",
+        "no_shelllogin_for_systemaccounts",
+        "accounts_passwords_pam_faillock_deny_root",
+        "enable_authselect",
+        "sssd_enable_smartcards",
+        "configure_crypto_policy",
+        "firewalld_loopback_traffic_trusted",
+        "firewalld_sshd_port_enabled",
+        "package_ufw_installed",
+        "package_ufw_removed",
+        "package_iptables-persistent_removed",
+        "service_ufw_enabled",
+        "set_nftables_base_chain",
+        "nftables_ensure_default_deny_policy",
+        "set_ufw_default_policy",
+        "ufw_rules_for_open_ports",
+        "set_ip6tables_default_policy",
+        "iptables_default_policy",
+        "service_nftables_enabled",
+        "package_pam_sss_installed",
+        "sshd_use_approved_kex_ordered_stig",
+        "service_fapolicyd_enabled",
+        "service_usbguard_enabled",
+        "usbguard_generate_policy",
+    }
+    if uses_sudo:
+        sensitive.update(
+            {
+                "sudo_remove_nopasswd",
+                "sudo_remove_no_authenticate",
+                "sudo_require_reauthentication",
+                "disallow_bypass_password_sudo",
+                "sudoers_validate_passwd",
+            }
+        )
     rules = (
+        *sorted(sensitive),
         "sshd_disable_root_login",
         "sudo_require_authentication",
         "accounts_password_set_max_life_existing",
@@ -67,6 +109,7 @@ def test_access_changes_require_manual_review(
         "uses_sudo": uses_sudo,
     }
     manual = {
+        *(rule_ids[rule] for rule in sensitive),
         rule_ids[access_rule],
         rule_ids["accounts_password_set_max_life_existing"],
         rule_ids["account_disable_post_pw_expiration"],
@@ -83,6 +126,357 @@ def test_access_changes_require_manual_review(
     assert set(plan["selected"]) == set(rule_ids.values()) - manual
     tasks = yaml.safe_load(destination.read_text())[0]["tasks"]
     assert {rule_ids[task["name"]] for task in tasks} == set(plan["selected"])
+
+
+def test_automatic_fixes_require_every_task_to_be_eligible(tmp_path):
+    safe = "package_aide_installed"
+    mixed = "journald_storage"
+    rules = [
+        safe,
+        mixed,
+        "sshd_disable_password_authentication",
+        "package_ufw_installed",
+        "new_rule",
+    ]
+    prefix = "xccdf_org.ssgproject.content_rule_"
+    evidence = Mock(spec=ReviewEvidence)
+    evidence.load.return_value = (
+        {
+            "controls": [
+                {"control_id": prefix + rule, "title": rule, "xccdf_result": "fail"}
+                for rule in rules
+            ]
+        },
+        {},
+    )
+    tasks = [
+        {
+            "name": rule,
+            "tags": [rule, "low_disruption", "low_complexity", "no_reboot_needed"],
+            "ansible.builtin.debug": {},
+        }
+        for rule in rules
+    ]
+    tasks.append(
+        {
+            "name": "Reboot",
+            "tags": [mixed, "reboot_required"],
+            "ansible.builtin.debug": {},
+        }
+    )
+    destination = tmp_path / "remediate.yml"
+    params = dict(
+        workspace=tmp_path,
+        evidence=evidence,
+        assessment={
+            "engine": "openscap",
+            "evidence_status": "scanned",
+            "report_sha256": "a" * 64,
+        },
+        pinned_playbook=yaml.safe_dump(
+            [{"name": "Fixture", "hosts": "all", "vars": {}, "tasks": tasks}]
+        ).encode(),
+        destination=destination,
+        ssh_user="audit",
+        uses_sudo=True,
+    )
+    plan = plan_scap_fixes(**params, selected=None, automatic=True)
+    assert plan["selected"] == [prefix + safe]
+    assert plan["manual"][0]["id"] == prefix + "package_ufw_installed"
+    assert yaml.safe_load(destination.read_bytes())[0]["tasks"] == [tasks[0]]
+    with pytest.raises(ValueError, match="either automatic or individual"):
+        plan_scap_fixes(**params, selected=[prefix + mixed], automatic=True)
+    individual = plan_scap_fixes(**params, selected=[prefix + mixed])
+    assert individual["selected"] == [prefix + mixed]
+    assert individual["task_count"] == 2
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        {"ansible.builtin.command": "unexpected command"},
+        {"block": [{"ansible.builtin.shell": "unexpected command"}]},
+        {"ansible.builtin.command": "/usr/sbin/service auditd restart", "args": {}},
+    ],
+)
+def test_new_task_implementations_require_individual_selection(tmp_path, replacement):
+    rule = "package_aide_installed"
+    params, tasks = _audit_tasks(tmp_path, "rhel", 9, [rule])
+    del tasks[0]["ansible.builtin.debug"]
+    tasks[0].update(replacement)
+    play = yaml.safe_load(params["pinned_playbook"])
+    play[0]["tasks"] = tasks
+    params["pinned_playbook"] = yaml.safe_dump(play).encode()
+    preview = plan_scap_fixes(**params, selected=None, automatic=True)
+    assert not preview["selected"] and not preview["automatic_candidates"]
+    assert not preview["available"][0]["automatic"]
+    assert not params["destination"].exists()
+
+
+def _audit_tasks(tmp_path, os_id, major, rules, *, restart=False):
+    prefix = "xccdf_org.ssgproject.content_rule_"
+    evidence = Mock(spec=ReviewEvidence)
+    evidence.load.return_value = (
+        {
+            "controls": [
+                {"control_id": prefix + rule, "title": rule, "xccdf_result": "fail"}
+                for rule in rules
+            ]
+        },
+        {},
+    )
+    tasks = [
+        {
+            "name": rule,
+            "tags": [rule, "low_disruption", "low_complexity", "no_reboot_needed"],
+            "ansible.builtin.debug": {},
+        }
+        for rule in rules
+    ]
+    if restart:
+        for task in tasks[:2]:
+            del task["ansible.builtin.debug"]
+            task["ansible.builtin.command"] = "/usr/sbin/service auditd restart"
+    destination = tmp_path / "remediate.yml"
+    params = dict(
+        workspace=tmp_path,
+        evidence=evidence,
+        assessment={
+            "engine": "openscap",
+            "evidence_status": "scanned",
+            "report_sha256": "a" * 64,
+        },
+        pinned_playbook=yaml.safe_dump(
+            [{"name": "Fixture", "hosts": "all", "vars": {}, "tasks": tasks}]
+        ).encode(),
+        destination=destination,
+        ssh_user="audit",
+        uses_sudo=True,
+        os_id=os_id,
+        os_major=major,
+    )
+    return params, tasks
+
+
+@pytest.mark.parametrize(
+    "os_id,major,loader",
+    [
+        ("almalinux", 10, True),
+        ("rocky", 10, True),
+        ("almalinux", 9, False),
+        ("rocky", 9, False),
+        ("rhel", 10, False),
+        ("debian", 12, False),
+    ],
+)
+def test_audit_rules_loader_only_for_selected_watches(tmp_path, os_id, major, loader):
+    prefix = "xccdf_org.ssgproject.content_rule_"
+    rules = [
+        "audit_rules_login_events_lastlog",
+        "audit_rules_usergroup_modification_group",
+        "journald_storage",
+    ]
+    params, tasks = _audit_tasks(tmp_path, os_id, major, rules)
+    destination = params["destination"]
+    plan_scap_fixes(**params, selected=[prefix + rules[2]])
+    assert yaml.safe_load(destination.read_text())[0]["tasks"] == [tasks[2]]
+    plan = plan_scap_fixes(**params, selected=None, automatic=True)
+    actual = yaml.safe_load(destination.read_text())[0]["tasks"]
+    assert plan["task_count"] == len(actual)
+    assert plan["selected"] == [prefix + r for r in rules]
+    assert actual[-3:] == tasks
+    if not loader:
+        assert actual == tasks
+        return
+
+    facts, check, install, restrict = actual[:-3]
+    assert facts["ansible.builtin.package_facts"] == {"manager": "rpm"}
+    assert install["when"] == "'audit-rules' not in ansible_facts.packages"
+    assert install["ansible.builtin.package"] == {
+        "name": "audit-rules",
+        "state": "present",
+    }
+    expected = "/etc/audit/rules.d/audit.rules"
+    assert check["ansible.builtin.stat"]["path"] == expected
+    assert restrict["ansible.builtin.file"] == {
+        "path": expected,
+        "state": "file",
+        "mode": "go-rwx",
+        "follow": False,
+    }
+    assert restrict["when"] == [
+        f"{install['register']} is changed",
+        f"not {check['register']}.stat.exists",
+    ]
+    individual = plan_scap_fixes(**params, selected=[prefix + rules[0]])
+    assert yaml.safe_load(destination.read_text())[0]["tasks"] == actual[:5]
+    assert individual["available"][0]["tasks"] == [t["name"] for t in actual[:5]]
+    assert individual["available"][-1]["tasks"] == [rules[2]]
+
+
+def test_future_watch_is_excluded_from_current_plan(tmp_path):
+    rules = [
+        "package_audit_installed",
+        "audit_rules_login_events_lastlog",
+        "sshd_disable_root_login",
+    ]
+    params, _ = _audit_tasks(tmp_path, "debian", 12, rules)
+    for c in params["evidence"].load.return_value[0]["controls"][1:]:
+        c["xccdf_result"] = "notapplicable"
+    plan = plan_scap_fixes(**params, selected=None, automatic=True)
+    prefix = "xccdf_org.ssgproject.content_rule_"
+    assert set(plan["automatic_candidates"]) == {prefix + r for r in rules[:2]}
+    assert plan["selected"] == [prefix + rules[0]]
+    assert [r["id"] for r in plan["available"]] == plan["selected"]
+    assert rules[1] not in params["destination"].read_text()
+
+
+@pytest.mark.parametrize("os_id", ["rhel", "almalinux", "rocky"])
+def test_service_prerequisite_only_for_selected_restarts(tmp_path, os_id):
+    rules = [
+        "audit_rules_login_events_faillock",
+        "audit_rules_login_events_lastlog",
+        "journald_storage",
+    ]
+    params, tasks = _audit_tasks(tmp_path, os_id, 9, rules, restart=True)
+    dest = params["destination"]
+    prefix = "xccdf_org.ssgproject.content_rule_"
+    plan_scap_fixes(**params, selected=[prefix + rules[-1]])
+    assert yaml.safe_load(dest.read_bytes())[0]["tasks"] == tasks[-1:]
+    plan = plan_scap_fixes(**params, selected=None, automatic=True)
+    facts, install, *rest = yaml.safe_load(dest.read_bytes())[0]["tasks"]
+    assert facts["ansible.builtin.package_facts"] == {"manager": "rpm"}
+    assert install["when"] == "'initscripts-service' not in ansible_facts.packages"
+    assert install["ansible.builtin.package"] == {
+        "name": "initscripts-service",
+        "state": "present",
+    }
+    assert rest == tasks
+    assert [entry["tasks"] for entry in plan["available"]] == [
+        [facts["name"], install["name"], rules[0]],
+        [facts["name"], install["name"], rules[1]],
+        [rules[-1]],
+    ]
+
+
+@pytest.mark.parametrize("os_id", ["ubuntu", "debian"])
+def test_audit_install_restricts_only_a_new_regular_file(tmp_path, os_id):
+    rules = [
+        "package_audit_installed",
+        "package_audispd-plugins_installed",
+        "journald_storage",
+    ]
+    params, tasks = _audit_tasks(tmp_path, os_id, 12, rules)
+    dest = params["destination"]
+    prefix = "xccdf_org.ssgproject.content_rule_"
+    plan_scap_fixes(**params, selected=[prefix + rules[-1]])
+    assert yaml.safe_load(dest.read_bytes())[0]["tasks"] == tasks[-1:]
+    plan = plan_scap_fixes(**params, selected=None, automatic=True)
+    prior, *ordered, after, restrict = yaml.safe_load(dest.read_bytes())[0]["tasks"]
+    assert ordered == tasks
+    for task in [prior, after]:
+        assert task["ansible.builtin.stat"]["path"] == "/etc/audit/rules.d/audit.rules"
+    assert restrict["ansible.builtin.file"] == {
+        "path": "/etc/audit/rules.d/audit.rules",
+        "state": "file",
+        "follow": False,
+        "mode": "go-rwx",
+    }
+    assert restrict["when"] == [
+        f"{after['register']}.stat.isreg | default(false)",
+        f"not {prior['register']}.stat.exists",
+    ]
+    assert plan["task_count"] == 6
+    by_id = {rule["id"]: rule["tasks"] for rule in plan["available"]}
+    for rule in rules[:2]:
+        assert by_id[prefix + rule] == [
+            prior["name"],
+            rule,
+            after["name"],
+            restrict["name"],
+        ]
+        plan_scap_fixes(**params, selected=[prefix + rule])
+        selected = yaml.safe_load(dest.read_bytes())[0]["tasks"]
+        assert [t["name"] for t in selected] == by_id[prefix + rule]
+
+
+@pytest.mark.parametrize("module", ["ansible.builtin.apt", "ansible.builtin.package"])
+@pytest.mark.parametrize("state", ["present", "absent"])
+def test_apt_waits_for_unattended_upgrades_without_retrying_the_task(module, state):
+    task = {
+        "name": "Manage apparmor-utils",
+        "when": "linux",
+        "tags": ["package_apparmor-utils"],
+        module: {"name": "apparmor-utils", "state": state},
+    }
+    updated = _apt_package_task(task)
+    assert updated == {**task, module: {**task[module], "lock_timeout": 300}}
+    assert "lock_timeout" not in task[module]
+    for option in ({"lock_timeout": 42}, {"state": "latest"}, {"update_cache": True}):
+        other = {**task, module: {**task[module], **option}}
+        assert _apt_package_task(other) == other
+    if state == "absent":
+        removal = {**task, module: {"name": "aide", "state": state}}
+        assert _apt_package_task(removal) == {
+            **removal,
+            module: {**removal[module], "lock_timeout": 300},
+        }
+
+
+@pytest.mark.parametrize("module", ["ansible.builtin.apt", "ansible.builtin.package"])
+@pytest.mark.parametrize("os_id", ["ubuntu", "debian", "rhel"])
+def test_apt_aide_keeps_configuration_tools_without_optional_mta(
+    tmp_path, module, os_id
+):
+    rule = "package_aide_installed"
+    rule_id = f"xccdf_org.ssgproject.content_rule_{rule}"
+    evidence = Mock(spec=ReviewEvidence)
+    evidence.load.return_value = (
+        {
+            "controls": [
+                {"control_id": rule_id, "title": "AIDE", "xccdf_result": "fail"}
+            ]
+        },
+        {},
+    )
+    task = {
+        "name": "Install AIDE",
+        "when": "linux",
+        "tags": [rule],
+        module: {"name": "aide", "state": "present"},
+    }
+    source = [{"name": "Fixture", "hosts": "all", "vars": {}, "tasks": [task]}]
+    destination = tmp_path / "remediate.yml"
+    plan = plan_scap_fixes(
+        workspace=tmp_path,
+        evidence=evidence,
+        assessment={
+            "engine": "openscap",
+            "evidence_status": "scanned",
+            "report_sha256": "b" * 64,
+        },
+        pinned_playbook=yaml.safe_dump(source).encode(),
+        destination=destination,
+        selected=[rule_id],
+        ssh_user="root",
+        uses_sudo=False,
+        os_id=os_id,
+    )
+    [actual] = yaml.safe_load(destination.read_text())[0]["tasks"]
+    assert plan["available"][0]["tasks"] == [actual["name"]]
+    if os_id == "rhel":
+        assert actual == task
+        return
+    assert "ansible.builtin.package" not in actual
+    assert actual["when"] == task["when"]
+    assert actual["tags"] == task["tags"]
+    assert "aide-common" in actual["name"]
+    assert actual["ansible.builtin.apt"] == {
+        "name": ["aide", "aide-common"],
+        "state": "present",
+        "install_recommends": False,
+        "lock_timeout": 300,
+    }
 
 
 @pytest.mark.parametrize(

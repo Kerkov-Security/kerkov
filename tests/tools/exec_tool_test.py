@@ -529,6 +529,19 @@ def test_cancelling_during_startup_kills_the_background_run() -> None:
     managed_run.cancel.assert_called_once_with(TerminationReason.MANUAL_CANCEL)
 
 
+@pytest.mark.parametrize(
+    "mode,hint",
+    [
+        (SESSION, "Send it commands with `process` action=run."),
+        (DAEMON, "Use `process` poll, log and kill for follow-up."),
+    ],
+)
+def test_background_result_says_how_to_follow_up(mode, hint: str) -> None:
+    result, _, _ = _run_exec(_params(mode), _create_mock_managed_run(pending=True))
+
+    assert result.output.endswith(hint)
+
+
 def test_description_names_the_host_shell() -> None:
     assert describe_host_shell() in _create_exec_tool().description
 

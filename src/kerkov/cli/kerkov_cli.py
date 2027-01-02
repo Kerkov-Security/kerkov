@@ -9,10 +9,11 @@ import re
 import shlex
 import sys
 import traceback
+from contextlib import asynccontextmanager
 from functools import cached_property
 from html import escape as escape_html
 from pathlib import Path
-from typing import List, Optional, Sequence
+from typing import AsyncIterator, List, Optional, Sequence
 
 from prompt_toolkit.formatted_text import AnyFormattedText
 from rich.console import Console
@@ -195,6 +196,7 @@ class KerkovCLI(ProviderSetupExtension):
         self.mode_manager = self.state.mode_manager
         self.verbosity_manager = self.state.verbosity_manager
         self.approval_mode_manager = self.state.approval_mode_manager
+        self.startup_approval_mode: Optional[ApprovalMode] = None
         self.continuation_manager = self.state.continuation_manager
         self.reasoning_effort_manager = self.state.reasoning_effort_manager
         self.console = self._create_console()
@@ -999,7 +1001,7 @@ Type `/help` for commands · `/q` to exit
             self.console.print(f"[bold red]{escape(failure)}[/bold red]")
             return None
         new = self.mode_manager.switch_mode(mode_type)
-        self.tool_approval_helper.clear_session_rules()
+        self.tool_approval_helper.clear_session_rules(keep_workspace=True)
         self._sync_mode_prompt()
         if ended:
             self.console.print(f"[dim]{ended} objective stopped.[/dim]")
@@ -1057,12 +1059,41 @@ Type `/help` for commands · `/q` to exit
             verbosity,
         )
 
+    def set_startup_approval(self, value: str) -> None:
+        """Keep an explicit launch flag separate from configuration defaults."""
+        self.startup_approval_mode = self.approval_mode_manager.set(ApprovalMode(value))
+
+    def announce_startup_resume(
+        self, engagement_id: str, engagement: Engangement, *, one_shot: bool = False
+    ) -> None:
+        """Distinguish the effective terminal setting from the saved one."""
+        self.console.print(
+            f"[green]✓[/green] Resumed engagement [cyan]{escape(engagement_id)}[/cyan] "
+            f"({len(engagement.messages)} messages)"
+        )
+        saved = engagement.metadata.approval_mode
+        current = self.approval_mode_manager.current.value
+        if one_shot:
+            return
+        if current != saved:
+            self.console.print(
+                f"[yellow]Using {current} approvals for this run. "
+                f"The saved approval mode is {escape(saved)}. "
+                f"Use /approval {current} to save this change.[/yellow]"
+            )
+        elif current == ApprovalMode.YOLO and self.startup_approval_mode is None:
+            self.console.print(
+                "[bold red]This conversation uses saved YOLO mode. "
+                "Tool approvals are disabled.[/bold red]"
+            )
+
     async def restore_engagement(
         self,
         engagement_id: str,
         *,
         clear_session_rules: bool = False,
         one_shot: bool = False,
+        approval_override: Optional[ApprovalMode] = None,
     ) -> Optional[Engangement]:
         """Restore CLI state from a saved engagement.
 
@@ -1074,7 +1105,8 @@ Type `/help` for commands · `/q` to exit
         not fit the current model's context window; the current conversation,
         including the store it writes to, is then unchanged. Set
         clear_session_rules=True for mid-session resumes (e.g. /resume) to drop
-        approval rules from the prior session.
+        approval rules from the prior session. Only terminal startup supplies
+        approval_override. The saved mode must still be valid.
         """
         snapshot = await asyncio.to_thread(
             read_saved_snapshot, self.engagement_store, engagement_id
@@ -1122,7 +1154,7 @@ Type `/help` for commands · `/q` to exit
         self.mode_manager.switch_mode(mode_type=mode_type)
 
         self.verbosity_manager.set(verbosity)
-        self.approval_mode_manager.set(approval_mode)
+        self.approval_mode_manager.set(approval_override or approval_mode)
 
         self.conversation_history = engagement.messages
 
@@ -1288,24 +1320,21 @@ Type `/help` for commands · `/q` to exit
             message_queue=self.message_queue,
         )
 
-        self._start_switcher_watch()
-        self.input_manager.hold_raw_mode()
         last_response: Optional[LLMResponse] = None
-        # A run without an operator cannot answer an MCP server's question.
-        with answered_by(None if self._non_interactive else self._mcp_elicitor):
-            try:
-                last_response = await self.engine.run_loop(session)
-                if context_only and session.outcome == "stuck":
-                    # The engine holds only the queue it was given: none here.
-                    self._hold_queued_messages()
-            except Exception as e:
-                self._report_turn_error(e)
-            finally:
-                await self._stop_switcher_watch()
-                self.input_manager.release_raw_mode()
-                self._compaction_warning_shown = session.compaction_warning_shown
-                if self._non_interactive and session.outcome != "completed":
-                    self._record_one_shot_failure(session.failure_reason)
+        async with self.terminal_turn():
+            # A run without an operator cannot answer an MCP server's question.
+            with answered_by(None if self._non_interactive else self._mcp_elicitor):
+                try:
+                    last_response = await self.engine.run_loop(session)
+                    if context_only and session.outcome == "stuck":
+                        # The engine holds only the queue it was given: none here.
+                        self._hold_queued_messages()
+                except Exception as e:
+                    self._report_turn_error(e)
+                finally:
+                    self._compaction_warning_shown = session.compaction_warning_shown
+                    if self._non_interactive and session.outcome != "completed":
+                        self._record_one_shot_failure(session.failure_reason)
 
         self._announce_turn_end(last_response)
 
@@ -1346,6 +1375,19 @@ Type `/help` for commands · `/q` to exit
                 f"{n} agent{'' if n == 1 else 's'} still running — "
                 f"{self.AGENTS_VIEW_HINT}; they report back automatically."
             )
+
+    @asynccontextmanager
+    async def terminal_turn(self) -> AsyncIterator[None]:
+        """Keep the Ctrl-O picker and interrupt watcher coordinated through a turn."""
+        self._start_switcher_watch()
+        try:
+            self.input_manager.hold_raw_mode()
+            yield
+        finally:
+            try:
+                await self._stop_switcher_watch()
+            finally:
+                self.input_manager.release_raw_mode()
 
     def _start_switcher_watch(self) -> None:
         """Listen for a mid-turn Ctrl-O for as long as the turn runs."""

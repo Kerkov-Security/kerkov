@@ -110,6 +110,19 @@ class CincReportTest(unittest.TestCase):
         self.assertEqual(parsed["control_count"], 6)
         self.assertTrue(parsed["has_inconclusive_results"])
 
+    def test_duplicate_json_keys_cannot_replace_failed_evidence(self):
+        raw = FIXTURE.read_bytes()
+        for field, replacement in (
+            (b'"status": "failed"', b'"status": "failed", "status": "passed"'),
+            (b'"name": "fixture"', b'"name": "raw-secret", "name": "fixture"'),
+        ):
+            with self.subTest(field=field):
+                with self.assertRaises(ValueError) as caught:
+                    parse_report(
+                        raw.replace(field, replacement, 1), expected_profile="fixture"
+                    )
+                self.assertNotIn("raw-secret", str(caught.exception))
+
     def test_expected_profile_and_impact_are_not_guessed(self):
         with self.assertRaisesRegex(ValueError, "expected_profile"):
             parse_report(FIXTURE.read_bytes(), expected_profile="different")

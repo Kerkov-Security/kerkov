@@ -147,6 +147,37 @@ class OpenScapReportTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "expected_profile"):
             parse_report(raw, expected_profile="server")
 
+    def test_selected_result_rejects_ambiguous_profile_or_benchmark(self):
+        for field, attribute in (("profile", "idref"), ("benchmark", "id")):
+            root = etree.fromstring(FIXTURE.read_bytes())
+            result = root.find(NS + "TestResult")
+            etree.SubElement(result, NS + field, {attribute: "other"})
+            with (
+                self.subTest(field=field),
+                self.assertRaisesRegex(ValueError, "duplicate"),
+            ):
+                parse_report(
+                    etree.tostring(root),
+                    expected_profile="xccdf_example_profile_server",
+                )
+
+    def test_benchmark_reference_must_agree_with_parent_when_present(self):
+        root = etree.fromstring(FIXTURE.read_bytes())
+        result = root.find(NS + "TestResult")
+        reference = result.find(NS + "benchmark")
+        reference.set("id", "other")
+        with self.assertRaisesRegex(ValueError, "benchmark"):
+            parse_report(etree.tostring(root))
+        del reference.attrib["id"]
+        result.remove(result.find(NS + "profile"))
+        parsed = parse_report(etree.tostring(root))
+        self.assertEqual(parsed["benchmark_id"], root.get("id"))
+        self.assertIsNone(parsed["profile_id"])
+        reference.set("id", root.attrib.pop("id"))
+        self.assertEqual(
+            parse_report(etree.tostring(root))["benchmark_id"], reference.get("id")
+        )
+
     def test_arf_titles_come_from_one_exact_matching_embedded_benchmark(self):
         arf = etree.Element("{" + ARF_NAMESPACE + "}asset-report-collection")
         requests = etree.SubElement(arf, "{" + ARF_NAMESPACE + "}report-requests")
@@ -304,6 +335,20 @@ def test_overrides_never_count_as_passes_and_preserve_adjudication():
         assertion = _assertions(waived)["tests"][0]
         assert assertion["status"] == "waived"
         assert "Accepted exception" in assertion["message"]
+
+
+@pytest.mark.parametrize("field", ["old-result", "new-result"])
+def test_each_override_requires_unambiguous_outcomes(field):
+    root = etree.fromstring(FIXTURE.with_name("openscap-overrides.xml").read_bytes())
+    rule = root.find(NS + "rule-result")
+    override = rule.find(NS + "override")
+    second = etree.fromstring(etree.tostring(override))
+    rule.append(second)
+    parsed = parse_report(etree.tostring(root))
+    assert len(parsed["rules"][0]["overrides"]) == 2
+    etree.SubElement(second, NS + field).text = "error"
+    with pytest.raises(ValueError, match="duplicate"):
+        parse_report(etree.tostring(root))
 
 
 def test_arf_has_a_separate_bounded_input_limit():

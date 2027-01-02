@@ -87,7 +87,16 @@ Kerkov excludes tool runs, agent transcripts, interrupted turns, hidden
 context and summaries. Feedback requires a saved outcome confirming that a
 single model call completed the turn. If the provider reaches its output
 token limit, the reply stays marked as partial when you resume. The reported tokens still
-count toward usage, and the reply is ineligible for feedback.
+count toward usage, and the reply is ineligible for feedback. Kerkov skips
+all tool calls in a reply cut short by the output limit because their
+arguments may be incomplete. If a background agent hits that limit without
+returning any text, its parent receives a `stuck` report explaining the cutoff.
+
+If an Anthropic or Gemini stream ends before the provider signals completion,
+Kerkov saves any text already shown as a partial reply. It skips all tool calls
+from the interrupted response. If Gemini returns `CONTINUATION` without
+resuming generation, Kerkov treats the reply as a token limit cutoff and
+keeps the reported usage.
 
 New turns carry a local `turn_id` in the saved messages
 and the corresponding model calls and outcomes under `usage/`. Older turns
@@ -97,8 +106,10 @@ provider data and private reasoning stay out of the export.
 ### Privacy and removal
 
 Kerkov checks for common credentials, addresses, local paths and hidden
-markup before saving a candidate and again before exporting it. It rejects
-the entire pair on a match. Each message can contain up to 8,192 characters.
+markup before saving a candidate and again before exporting it. A match in
+either message excludes the whole pair. Examples include private key blocks,
+JSON Web Tokens and assignments to access keys or passphrases.
+Each message can contain up to 8,192 characters.
 These checks can miss sensitive details. Always review both messages yourself.
 
 Under `~/.kerkov/engagements/training/`, `<id>.json` stores local ratings
@@ -154,19 +165,28 @@ kerkov › /engagements agents
 
 ## Agent sub-runs are read-only
 
-A delegated agent gets its own engagement id, recorded under its parent. These
-appear in `/engagements agents`, and you can open one to inspect it — but it
-opens **read-only**: resuming an agent run and continuing it would detach it
-from the report its parent is waiting on. Use it to review what an agent did,
-not to keep it going. For live agents, see the
-[agent subsystem](../concepts/agent-subsystem.md).
+A delegated agent gets its own engagement ID under its parent. Resuming a
+conversation by its local path keeps its agents in the same workspace and
+includes their calls in `/usage`. Deleting the conversation also removes its
+agent transcripts and usage records.
+
+Open a run from `/engagements agents` to inspect it **read-only**. Continuing
+an agent run would detach it from the report its parent is waiting on. For
+live agents, see the [agent subsystem](../concepts/agent-subsystem.md).
 
 ## What resuming restores
 
 Restoring an engagement brings back its conversation history and, with the
 knowledge base enabled, its findings ledger and recallable tool output. Its
-saved mode, verbosity and approval mode are restored; the provider and model
+saved mode, verbosity and approval mode are restored. The provider and model
 stay the session's current ones.
+
+In the CLI and TUI, an explicit `--approval` or `--yolo` overrides the saved
+approval mode for the initial `--resume` or `--continue` only. For example,
+`kerkov --continue --approval strict` asks before each permitted tool call
+in the interactive session. The saved preference stays unchanged until you
+switch it with a command such as `/approval strict`. A later `/resume` uses
+that conversation's saved mode.
 
 If the saved transcript changes while Kerkov checks it, the current
 conversation stays open. Retry `/resume` to load the latest copy. In the web

@@ -42,6 +42,7 @@ class _AnthropicStream:
     async def get_final_message(self):
         return types.SimpleNamespace(
             content=[types.SimpleNamespace(type="text", text="ok")],
+            stop_reason="end_turn",
             usage=types.SimpleNamespace(input_tokens=1, output_tokens=1),
         )
 

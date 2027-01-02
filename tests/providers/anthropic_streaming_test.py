@@ -3,18 +3,19 @@
 import asyncio
 import types
 import unittest
-from typing import List
+from typing import List, Optional
 from unittest.mock import MagicMock
 
 from kerkov.models.basic_models import Message
 from kerkov.providers.anthrophic_provider import AnthropicProvider
+from kerkov.providers.base_provider import IncompleteStreamError
 
 
 def _text_block(text: str):
     return types.SimpleNamespace(type="text", text=text)
 
 
-def _final_message(text: str, stop_reason: str):
+def _final_message(text: str, stop_reason: Optional[str]):
     return types.SimpleNamespace(
         content=[_text_block(text)],
         stop_reason=stop_reason,
@@ -25,7 +26,9 @@ def _final_message(text: str, stop_reason: str):
 class _FakeStream:
     """Mimics the anthropic streaming context manager surface we use."""
 
-    def __init__(self, chunks: List[str], stop_reason: str = "end_turn") -> None:
+    def __init__(
+        self, chunks: List[str], stop_reason: Optional[str] = "end_turn"
+    ) -> None:
         self._stop_reason = stop_reason
         self._chunks = chunks
         self.text_stream = self._aiter()
@@ -85,6 +88,21 @@ class AnthropicStreamingTest(unittest.TestCase):
 
                 self.assertTrue(response.output_limit_reached)
                 self.assertEqual(response.content, "partial")
+                self.assertEqual(deltas, ["partial"] if streaming else [])
+
+    def test_stream_closed_without_a_stop_reason_raises(self) -> None:
+        for streaming in (False, True):
+            with self.subTest(streaming=streaming):
+                stream = _FakeStream(["partial"], stop_reason=None)
+                provider = _provider_with_stream(stream)
+                deltas: List[str] = []
+                with self.assertRaises(IncompleteStreamError):
+                    asyncio.run(
+                        provider.complete(
+                            [Message(role="user", content="hi")],
+                            on_delta=deltas.append if streaming else None,
+                        )
+                    )
                 self.assertEqual(deltas, ["partial"] if streaming else [])
 
     def test_no_callback_skips_text_stream_iteration(self):

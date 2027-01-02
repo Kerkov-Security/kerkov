@@ -1,5 +1,6 @@
 """Permission helpers for Kerkov-managed private files."""
 
+import errno
 import json
 import os
 import stat
@@ -32,6 +33,14 @@ class FileLease:
         if self.fd is not None:
             os.close(self.fd)
             self.fd = None
+
+
+def is_lease_busy(exc: OSError) -> bool:
+    """Whether `FileLease` failed only because another process holds the lock."""
+    # msvcrt.locking reports a busy byte range as EACCES.
+    return isinstance(exc, BlockingIOError) or (
+        os.name == "nt" and exc.errno == errno.EACCES
+    )
 
 
 def prepare_private_parent(parent: Path, *, managed_parent: Path) -> None:

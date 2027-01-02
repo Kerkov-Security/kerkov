@@ -103,8 +103,8 @@ class Scenario:
 
 
 def _repl(params: Dict[str, Any], run: LiveRun) -> str:
-    typed = any(p.get("action") == "submit" for p in run.called("process"))
-    if params["action"] in ("poll", "log"):
+    typed = any(p.get("action") in ("run", "submit") for p in run.called("process"))
+    if params["action"] in ("run", "poll", "log"):
         return ">>> 2**100\n1267650600228229401496703205376\n>>>" if typed else ">>>"
     return "ok"
 

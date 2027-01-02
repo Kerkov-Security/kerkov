@@ -60,9 +60,9 @@ in both the web console and CLI; delegated agents do not stream.
 
 Completed responses are rendered as Markdown: headings, lists, tables, code
 blocks and links. While a response streams, it shows as raw text. Links open in
-a new tab. Raw HTML in a response is shown as text, and images are shown as
-links rather than loaded, so text steered by a target cannot run scripts in the
-console or send data out through an image request.
+a new tab. The console displays raw HTML as text and never loads Markdown
+images automatically. Image links show the alternative text or, if that is
+blank, the image URL. An image with no destination appears as plain text.
 
 Stopping during generation keeps the text already received and saves it as a
 partial assistant message in the engagement. The console labels unfinished text
@@ -81,6 +81,22 @@ others answers with a reply card under the command. The card has a coloured edge
 red with ✗ when the command failed, so it is not mistaken for the model's
 answer. Approval picker changes appear in the activity feed with tool calls,
 warnings and other background events.
+
+Each tool call has one row, which shows what it does and updates as it runs.
+Select it to see the parameters, how it was approved and the output. The closed row
+shows `[redacted]` for an argument named like a credential, such as `api_key`.
+Commands and URLs appear as they were sent. The row says
+**awaiting approval** only when Kerkov is waiting for you. Once a call succeeds, it
+folds into a collapsed group with the calls around it, such as **Ran 3 commands,
+read 1 file · 14s**. Text from the model starts a new group. Calls that failed, were
+denied or were interrupted stay visible, as do warnings, scans, compliance tools,
+`ansible` and `delegate`. A command that ran but exited nonzero folds, and the group
+counts it: **Ran 3 commands · 1 nonzero exit**. A row you have open does not
+fold until you close it.
+
+The page keeps the latest 200 calls of a live conversation. Past that, a line
+says how many earlier calls are hidden. Reload the page and resume the
+engagement to see them.
 
 Command names ignore case. For example, `/Help` opens the command list in
 the browser. Pressing Enter on a complete name with a trailing space runs
@@ -482,8 +498,8 @@ notice for that call so the provider can continue reading the conversation.
 Its execution outcome stays unknown: the tool may already have made changes.
 Resume does not rerun it or rewrite the original transcript; inspect saved
 evidence and target state before retrying remediation. In the resumed
-conversation such a call is shown as **Tool outcome unknown**, with its activity
-group expanded. Streamed provider failures
+conversation such a call is marked **result unknown** and stays outside the
+collapsed groups. Streamed provider failures
 appear as errors instead of silently finishing a turn with no answer. A provider
 error names the HTTP status and, where you can act on it, a next step such as
 checking the API key; when OpenAI refuses a Codex request under its access
@@ -499,11 +515,11 @@ opened when you resumed the conversation. The button is unavailable while
 the console is busy, disconnected or already loading a page.
 If you switch tabs while earlier messages load, the console adds them
 when you return to Conversation and keeps your place in the transcript.
-Saved tool results appear as collapsed
-activity entries (**Tool finished**, **Tool failed** or **Tool not completed**),
-as they did during the live turn; expand one to read the saved result. Long individual messages have explicitly
-clipped previews, while full messages and provider replay data remain in the
-saved engagement and model history. Conversations above 20 MiB must be opened
+Saved tool calls appear in the same rows and groups as during the live turn,
+without their run times. Expand one to read its parameters and saved result. Long
+messages, parameters and results have explicitly clipped previews, while full
+messages and provider replay data remain in the saved engagement and model
+history. Conversations above 20 MiB must be opened
 in the CLI. Existing compaction summaries are preserved; resume cannot recover
 messages previously replaced by compaction.
 
@@ -578,6 +594,14 @@ blocks changes. Each new sign-in requires
 a new refresh token from the authorization server. Use a browser
 on the same computer as Kerkov for the local callback to work. If the callback
 port is occupied by another sign-in, finish it first and retry.
+
+**Use your ChatGPT plan** is a second Codex sign-in, in preview. Choose
+**Continue with ChatGPT**, allow plan use, then choose a model. While it is
+active, **Using ChatGPT plan** appears by the model picker with a **Manage usage**
+link, and changes to **Usage limit reached** when OpenAI refuses a request for
+that reason. If you are signed in both ways, **Use this sign-in** changes which
+one Codex uses without signing in again. See
+[Sign in with a ChatGPT plan](providers.md#sign-in-with-a-chatgpt-plan).
 
 Switching keeps the conversation, assets, findings, token usage, and completed
 agent reports. Kerkov validates the selected model before activating it and
@@ -666,12 +690,23 @@ profile screen is needed.
 
 ## Compliance
 
-In **Conversation**, type **run compliance** or `/assess`. Check the host,
-port and profile on the card, then choose **Start assessment**. **Review
-setup** opens the profile and connection settings. Sending a chat command
-clears any earlier **Automatic fixes** selection. If you turn that option
-on afterwards, review the choice in Compliance before starting. Asking for
-an assessment in chat never approves a tool or applies a fix.
+In **Conversation**, type **run compliance** or `/assess`. Check the host
+and port on the card. Choose a [supported profile family](../reference/tools/compliance.md#openscap-community-profiles)
+from **Benchmark**, then choose **Find matching profile**. Selecting a benchmark
+alone does not contact the host. Check the detected OS and profile before
+starting the scan. **Other profiles** opens the profile library.
+
+To scan with the current profile, choose **Start assessment**. **Review
+setup** opens the profile and connection settings. For a prepared profile
+with a paired role, **Automatic fixes** is a separate action. Read the
+whole-role warning before choosing it. Asking for an assessment in chat
+never approves a tool or applies a fix.
+
+Use `/assess review` to inspect saved checks or `/assess fix` to find a
+host with fixes to review. To narrow either list, include a host and SSH
+port, for example `/assess fix 192.0.2.1:2222`. Choose by endpoint,
+benchmark and time. **View fixes** opens the saved result. Use
+**Automatic fixes** to start the sequence or select individual fixes.
 
 To repeat a scan, type **restart compliance** or `/assess restart`. Pick a
 saved assessment and choose **Restart assessment**. You can also use
@@ -683,17 +718,27 @@ Questions such as **Why did compliance fail?** stay in chat.
 
 **Compliance** is under **Workflows** in the sidebar. The welcome screen's
 **Compliance** card opens the same workspace, and host resource profiles
-have a **Make compliant** shortcut. Use the **Host** picker above setup and
+have a **Make compliant** shortcut. From **Assets & targets**, select an IP
+address or domain and choose **Set up SSH** to open its connection fields.
+Use key and trusted host file paths on the controller. Never paste a private
+key or password. **Done** returns to setup without starting a scan.
+Use the **Host** picker above setup and
 results to switch to another host. Switching opens setup for that host and
-retrieves its recorded SSH access. The selected benchmark carries over.
+retrieves its recorded SSH access. The selected benchmark carries over within
+the engagement. A new engagement starts with the default baseline.
 **Add host** opens the inventory form and
 returns to Compliance with the saved host selected. **Scan host** opens
 Conversation with the assessment. Kerkov uses the sole recorded host when
 available. If there are multiple hosts or SSH endpoints, choose one in
 Conversation. If the engagement has no host, enter its hostname or IP address
 there and Kerkov records it for you. SSH access lookup, scan approvals,
-progress and Stop stay in Conversation. When the assessment ends, choose
-**View assessment results** to open the saved report in Compliance.
+progress and Stop stay in Conversation.
+
+If the lookup fails or an endpoint is missing details, choose **Review SSH
+settings** on the card. Compliance opens **Customize** at the first missing
+field. Complete the connection, choose **Done**, then select **Scan host**.
+Entering the details alone does not start a scan. When the assessment ends, choose
+**Review checks** or **View assessment results** to open the saved report in Compliance.
 
 If a scan failed, stopped, or was blocked after the profile was saved, choose
 **Restart assessment** on the Conversation card or the saved result. This
@@ -710,10 +755,19 @@ The terminal runs the same workflow and reads the same saved runs through
 
 Setup runs from **Host** to **Profiles** to **Assessment**. Check the supported
 platform on the profile card. For example, **SSH essentials** supports Debian
-and Ubuntu. For a RHEL 9 STIG assessment, select **RHEL 9 STIG**.
+and Ubuntu. For RHEL 9, select **DISA STIG · RHEL 9** for OpenSCAP
+or **RHEL 9 STIG** for the MITRE assessment.
 Use **Search profiles** to find a benchmark by platform,
 version, or service. The source filter shows built-in, community, or local
 profiles and keeps your current selection and connection details.
+
+The highlighted action follows your current step. For example, after a failed
+STIG check, choose **Review source & failed checks** in Conversation to inspect
+the role and evidence before previewing changes. **View assessment results**
+opens the full report. A failed Ansible task highlights **View Ansible log**
+when a log is available. Earlier cards stay available for reference.
+Highlighting never starts a task or grants approval.
+
 **Customize** opens the SSH key-file references, profile settings, remediation
 options, and **Profile imports** for GitHub URLs. **Done** closes it while
 preserving your edits. **Complete missing settings** opens and focuses the first
@@ -727,7 +781,11 @@ it runs.
 
 Open **Community fixes** from the profile picker. Search by platform,
 benchmark, or publisher, and filter by benchmark family or local availability.
-**Import** caches the pinned source and immediately shows its entry
+Choose **STIG-aligned** for AlmaLinux and Rocky Linux. **DISA STIG** lists
+the separate DISA profiles. For a **mapped (partial)** profile on Debian
+or Ubuntu, start with a scan. Kerkov offers individual tasks from the
+target OS after assessment and excludes the full playbook from this library.
+**Import** verifies and caches the source and immediately shows its entry
 point, hashes, and source preview. Imported items can be reopened with
 **Review playbook**.
 
@@ -749,24 +807,34 @@ tasks do not support it.
    required collections, reassesses the same host, and runs the role in check
    mode if failures remain. **Review source & failed checks** shows the
    evidence and lets you inspect the source separately.
-2. Review the predicted changes in Conversation. Choose **Apply whole role &
-   verify** to recheck the host and the reviewed files, run the role, and
-   assess the same profile again. The final assessment shows remaining
+2. Review the predicted changes in Conversation. If a manual preview shows
+   role warnings, choose **View Ansible log**. The preview omits the middle
+   of long logs. Check the full saved log if needed. After reviewing the warnings,
+   choose **I’ve reviewed the warnings · Back to preview**. This highlights
+   the next action on that preview without approving or applying changes.
+3. Choose **Apply whole role & verify** to recheck the host and reviewed
+   files, run the role, and assess the same profile again.
+   The final assessment shows remaining
    failures and inconclusive results. If verification is interrupted, check
    the host before retrying.
 
-To run the sequence from an existing result, select **Automatically apply
-the whole role** and choose **Preview & apply whole role**. Selecting a
-profile brings its assessment panel into view. For a prepared community
-profile, check the SSH username, host and port in that panel.
-Select **Automatic fixes** beside **Scan host**, read the
-whole-role warning and profile guidance, then choose **Scan & fix automatically**.
-This choice applies to one run and resets if you edit the SSH connection. The current approval
+To start the sequence from a prepared community profile, check the SSH
+username, host and port and read the whole-role warning. Choose **Automatic
+fixes** to scan and continue to preview, apply and verification when checks
+fail. **Scan host** stops after assessment. On a failed result, choose
+**Automatic fixes** to continue or **Preview whole role** to stop for review
+before applying. Each choice applies to one run. The current approval
 mode still governs each tool call. Stopping, disconnecting or a failed
 preview cancels automatic continuation. Reopening a result never starts work.
 The console reassesses the host before preview and apply. If no checks fail
 but some are inconclusive, the role stays off. Review the latest evidence
 for skipped checks, errors or waivers.
+
+On RHEL, AlmaLinux, Rocky Linux and Oracle Linux 9 or 10, the DevSec Linux
+role needs both `service` and `auditctl` to restart auditd. Preview checks
+package availability. Apply installs missing helpers from `initscripts-service`
+and `audit` (version 9) or `audit-rules` (version 10) using the target's
+configured repositories before hardening.
 
 The active card shows elapsed time, including waits for approval. After
 verification, compare the failed checks before and after the change. Expand
@@ -775,11 +843,43 @@ the task list for examples and open the result for complete evidence.
 For profiles without a paired role, **View fix guidance** shows failed checks,
 assessment errors and available publisher guidance in Conversation.
 
-#### Select PCI DSS fixes
+#### Select OpenSCAP fixes
 
-The catalog PCI DSS profiles for RHEL 8, 9, and 10 also offer **Preview fixes**
-directly on a saved assessment with root or sudo access. The first preview
-lists eligible failed checks. Select checks under **Choose fixes**, then choose
+Run a [catalog assessment](../reference/tools/compliance.md#openscap-community-profiles)
+as root or with noninteractive sudo. If checks fail, choose how to proceed.
+
+- **Automatic fixes** previews eligible failed checks, applies the saved
+  selection after a fresh scan and verifies the result. Tool approvals still
+  apply. Only reviewed, low-disruption tasks without a reboot qualify. Examples
+  include package installation, audit rules and log settings. Login and firewall
+  policy changes stay out. An empty selection stops before Apply.
+- **Review checks** opens the evidence without applying changes. Use **Review
+  new failures** when verification shows new findings. Installing a package
+  can make previously skipped checks applicable.
+- **Choose individual fixes** opens the list so you can choose a different
+  set and review it before applying.
+
+If a new OpenSCAP scan finds only failures outside the automatic fix list,
+**Review checks** becomes the primary action. You can still choose individual
+fixes. Older saved scans may need a preview to determine availability.
+
+For example, installing auditd can activate six audit checks. When all the
+selected fixes pass and the only new failures were previously inapplicable,
+you may see **Fix 6 newly applicable checks**. The number counts only eligible
+fixes. Choose it to start a separate preview, Apply and verification using
+the rescan. The first pass never starts a second pass on its own. If a
+previously passing check fails, review the results before trying more fixes.
+
+On RHEL 9, **DISA STIG · RHEL 9** supports automatic and individual fixes.
+The MITRE **RHEL 9 STIG** profile uses the [whole-role workflow](#preview-and-apply-community-roles).
+
+The first preview lists eligible failed checks. **Previous assessments** shows
+**Choose fixes** for that list and the number of selected checks for later
+previews. The short run ID distinguishes previews of the same size.
+You can return to a preview through
+**Open saved preview**. Under **Choose fixes**, filter by title or rule ID
+and select individual checks. The counter includes selections outside the
+current filter. Clear the filter to review them before choosing
 **Preview selected fixes**. Kerkov generates a per-run playbook that keeps the
 publisher's package and service fact-gathering tasks in their original order.
 Conversation shows
@@ -808,28 +908,72 @@ saved scans retain the checks from the revision they assessed.
 
 #### Choose a profile automatically
 
-Select **Recommend a profile** and choose an **Assessment goal** if you need a
-specific benchmark such as DISA STIG, CIS Linux, or PCI DSS. The default is
-general Linux hardening. **Find matching profile** uses the selected SSH endpoint and its
+To enter a new host, choose **+ Add host** and fill in the resource form.
+**Add resource** saves the host and returns to Compliance.
+
+In **Profiles**, choose a **Benchmark** to narrow the library. For example,
+select **PCI DSS** to see only PCI DSS profiles. Choose a specific profile
+to scan directly, or let Kerkov match the host to a profile. **All profiles**
+restores the full library. **Recommend a profile** defaults to **General
+Linux hardening** when no benchmark is selected.
+
+**Find matching profile** uses the selected SSH endpoint and its
 recorded access to read the host's Linux release under the current approval
 mode. Conversation shows the detected platform and recommended profile.
 For eligible community profiles, **Automatic fixes** lets you continue
 in Conversation. If the profile is new, review the commit and dependencies
-before choosing **Download, scan & fix automatically**. Leave the option off
-for a recommendation only. Choose **Review recommended profile** to return to
+before choosing **Download, scan & fix automatically**.
+Choose **Review recommended profile** to return to
 Compliance, prepare the profile if needed, then choose **Scan host**.
 For an OpenSCAP recommendation,
 choose **Scan with recommended profile**. If the catalog lacks
-a matching profile for the chosen goal, the card explains which platform was
-detected so you can choose a profile manually.
+a matching profile for the chosen benchmark, choose **Review assessment setup**.
+Change the highlighted **Benchmark** or select a compatible profile
+manually. Reviewing setup does not run another probe or start a scan.
 
-For **PCI DSS v4.0.1**, choose the matching **RHEL 8**, **RHEL 9**, or **RHEL
-10** community profile, then select **Scan host**. The controller downloads and
-verifies the pinned SCAP Security Guide release on first use (about 175 MB). It
-reuses the verified datastreams for subsequent scans. The approved assessment
-checks the target's RHEL major release and uses its installed OpenSCAP scanner.
-The report records host configuration evidence for your PCI DSS assessment.
-See [PCI DSS community profiles](../reference/tools/compliance.md#pci-dss-community-profiles).
+The recommendation depends on the host release, installed tools and benchmark.
+
+| Benchmark | RHEL 9 | RHEL 10 | Ubuntu 24.04 LTS with OpenSCAP and Python 3 |
+|---|---|---|---|
+| CIS Linux | CIS Level 1 Server | CIS Level 1 Server | CIS Level 1 Server |
+| DISA STIG | DISA STIG with OpenSCAP and Python 3, otherwise MITRE RHEL 9 STIG | DISA STIG | DISA STIG |
+| PCI DSS v4.0.1 | PCI DSS v4.0.1 | PCI DSS v4.0.1 | PCI DSS mapped (partial) |
+| CIS Level 2 Server | Supported | Supported | Supported |
+| NIST SP 800-171 Rev. 3 | Supported | Supported | — |
+| HIPAA Security Rule | Supported | Supported | — |
+| BSI SYS.1.1 and SYS.1.3 | Supported | Supported | — |
+| ACSC Essential Eight | Supported | Supported | — |
+| ANSSI BP-028 Intermediary | Supported | Supported | — |
+| IEC 62443-4-2 SL2 | Supported | — | — |
+
+Debian 12 and 13 support CIS Levels 1 and 2, ANSSI BP-028 Intermediary and partial mappings for STIG and
+PCI DSS. A **mapped (partial)** profile covers only checks that the selected
+benchmark and the distribution share. The prepared plan records the reference
+profile and rule count. Use **Automatic fixes** or **Choose individual fixes**
+as usual. See [mapped profile coverage](../reference/tools/compliance.md#mapped-profile-coverage)
+before using these results as evidence.
+
+AlmaLinux and Rocky Linux
+9 and 10 support both CIS server levels, STIG-aligned, PCI DSS, HIPAA, BSI,
+Essential Eight and ANSSI with automatic fixes. IEC SL2 covers version 9.
+NIST Rev. 3 covers AlmaLinux 9 and both Rocky Linux releases. STIG-aligned profiles use RHEL content adapted by the
+distribution. **General Linux hardening** remains a separate DevSec role.
+
+On Ubuntu 24.04, Debian, AlmaLinux and Rocky Linux the read-only probe checks for executable `/usr/bin/oscap` and
+`/usr/bin/python3`. If either is missing, CIS uses the distribution-independent
+DevSec assessment. On Ubuntu 24.04, STIG then uses the MITRE profile with its optional whole role.
+To enable individual fixes, [provision the scanner](../reference/tools/compliance.md#provision-a-missing-scanner)
+and make sure Python 3 is available before repeating detection.
+
+You can also choose **Sort by OS** or **Sort by name** in the profile picker,
+search for a benchmark and release, such as **CIS RHEL 10**, and
+select **Scan host**. For [catalog OpenSCAP profiles](../reference/tools/compliance.md#openscap-community-profiles),
+the controller verifies the latest stable upstream release on first use and
+checks for updates every six hours when used. Distribution RPMs have separate
+verified versions. [Saved scans and their fixes](../reference/tools/compliance.md#scap-content-updates)
+keep the same content through verification. The approved scan checks the target's distribution
+and release and uses its installed OpenSCAP scanner. Use
+[individual fix selection](#select-openscap-fixes) to review the changes.
 
 For a reviewed SCAP benchmark, select **SCAP datastream**, enter its local path,
 and choose **Inspect datastream**. The controller computes the SHA-256, lists
@@ -988,15 +1132,16 @@ keys stay in their existing files; normal approvals still govern execution.
   returns to the current preview for a manual decision. An interrupted or
   uncertain apply needs a fresh assessment before another attempt.
 
-**Allow installing missing Python 3 during apply** is unchecked by default.
-When enabled, remediation checks for a compatible interpreter over raw SSH before
-Ansible gathers facts. An approved apply installs missing
-Python 3 on Debian/Ubuntu/Alpine from the target repositories, then continues with the
-selected playbook. Preview reports missing Python without installing it;
-assessment-only actions do not bootstrap. Root or noninteractive sudo is required
-for installation. Existing incompatible interpreters, unsupported systems and
-unavailable repositories stop the workflow with diagnostics. This prerequisite step installs only Python and its required packages, never
-Ansible itself, roles or collections.
+Preview checks Python 3 for built-in and custom Ansible fixes. The RHEL 9
+STIG role also checks its RPMs and service units. Preview leaves missing
+packages uninstalled. Only an approved Apply can install them, using the
+host's configured sources. There is no additional setup question.
+
+If a missing prerequisite prevents the playbook preview, **Apply prerequisites
+& verify** installs only what is needed. Choose **Preview fixes again** to
+review the actual changes before applying them. The host needs root or
+noninteractive sudo access. If a package cannot be resolved, check the
+host's trusted repositories and repeat the preview.
 
 The account baseline applies `root:root` / `0644` to passwd/group and
 `root:shadow` / `0640` to shadow/gshadow. It refuses missing, linked or non-regular
@@ -1019,12 +1164,14 @@ Selecting a saved preview restores its original profile source path. The reviewe
 snapshot remains evidence; substituting that snapshot path would change the plan
 signature and prevent applying the preview.
 
-Workflows use the current approval mode. The console runs prepared, verified
-community profiles and their pinned roles directly from your selections. These
-steps show tool activity and results in Conversation without sending the plan
-or results to a model. If an apply reports an error after starting, the console
-still requests verification once because the host may have changed. Stop or a
-denied approval prevents the next operation.
+Workflows use the current approval mode. The console runs OpenSCAP catalog
+assessments and selected fixes, verified community profiles and their pinned
+roles directly from your selections. Conversation shows tool activity and
+results without waiting for a model response. OpenSCAP previews use saved
+evidence and run no tools. Apply starts with a fresh assessment and checks
+that the selected rules still fail before running Ansible. If an apply reports
+an error after starting, the console still requests verification once because
+the host may have changed. Stop or a denied approval prevents the next operation.
 
 For model-driven workflows, assistant replies are visible during the run.
 Their internal prompts and replies are saved as context for the model and are
@@ -1058,13 +1205,22 @@ or ID, and choose 25, 50, or 100 rows per page. After verification, checks
 missing from it appear as **Unassessed**. **Unresolved** includes failed, errored,
 skipped, waived, empty, and unassessed checks. Select **Outside profile** to see
 OpenSCAP rules the assessment did not select. If the evidence is unavailable,
-the table can show the bounded saved summary.
+the table can show the bounded saved summary. If verification finishes while the
+report is being saved, the table retries automatically with the same filters.
+
+After applying catalog OpenSCAP fixes, the console and terminal show how
+many selected checks passed, still failed or could not be confirmed. They
+show up to three selected checks and three new failures with their before and
+after results. The summary uses the check title when available. The full
+report also shows the rule ID. For example, installing AIDE can satisfy
+one check and make its scan notification check apply for the first time.
 
 After Apply, **Review new failures** filters the table to checks that failed
 during verification and had a different result before Apply. Check the
 **Before** column to distinguish a previous pass from a skip, error, waiver or
-empty check. This comparison requires both complete evidence files. It excludes
-checks missing from either report and rules outside the selected profile.
+empty check. This comparison requires both complete evidence files and matching
+target, scanner, profile and sudo settings. It excludes checks missing from
+either report and rules outside the selected profile.
 The comparison shows what changed without assuming a cause.
 
 **Download HTML report** and

@@ -18,8 +18,9 @@ from kerkov.core.approval_scope import (
     split_navigation_url,
 )
 from kerkov.core.process.ansi_strip import strip_ansi
+from kerkov.core.secret_arguments import secret_arguments
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
-from kerkov.tools.mcp.mcp_tool import McpCaller, McpTool, secret_arguments
+from kerkov.tools.mcp.mcp_tool import McpCaller, McpTool
 
 SERVER_KEY = "local_browser"
 

@@ -9,10 +9,12 @@ from kerkov.providers.replay import replay_tool_calls
 
 # Drop the whole pair. Editing a number or path can change the correct answer.
 _PRIVATE = re.compile(r"""(?ix)
-    -----BEGIN\s+[\w\ ]*PRIVATE\s+KEY-----
-    | (?:password|passwd|secret|api[_ -]?key|authorization|token|cookie)
+    -----BEGIN\s+[\w\ ]*PRIVATE\s+KEY(?:\s+BLOCK)?-----
+    | (?:password|passwd|passphrase|secret|(?:api|access|private)[_ -]?key
+        |authorization|token|cookie)
       \\?["']?\s*(?:[:=]|\bis\b)
     | \bbearer\s+\S+ | \b(?:sk-|hf_|gh[pousr]_|github_pat_|AKIA)[\w-]{8,}
+    | \beyJ[\w-]+\.[\w-]+\.[\w-]+
     | @ | \b(?:\d{1,3}\.){3}\d{1,3}\b
     | (?:https?|ftp|ssh|file):// | \blocalhost\b
     | \b[\w.-]+\.(?:internal|corp|lan|local)\b
@@ -37,6 +39,8 @@ def shareable(text: str) -> bool:
         return False
     for token in re.findall(r"[a-fA-F0-9:]+", visible):
         if token.count(":") >= 2:
+            # Strip punctuation but keep compressed IPv6 addresses intact.
+            token = re.sub(r"^:(?!:)|(?<!:):$", "", token)
             try:
                 ipaddress.IPv6Address(token)
             except ValueError:

@@ -97,7 +97,7 @@ class TuiInputManager(InterruptHandle):
         yield
 
     @contextlib.asynccontextmanager
-    async def takeover(self) -> AsyncIterator[None]:
+    async def takeover(self, *, interruptible: bool = False) -> AsyncIterator[None]:
         yield
 
     # Questions ------------------------------------------------------------
@@ -133,11 +133,16 @@ class TuiInputManager(InterruptHandle):
         options: list[tuple[str, AnyFormattedText]],
         *,
         default: Optional[str] = None,
+        filter_hint: Optional[str] = None,
+        initial_count: Optional[int] = None,
     ) -> Optional[str]:
         return await self._require_app().dialogs.open(
             SelectDialog(
                 plain_text(message),
                 [SelectOption(value, plain_text(label)) for value, label in options],
                 default=default,
+                placeholder=filter_hint or "Type to filter",
+                match_words=bool(filter_hint),
+                initial_count=initial_count,
             )
         )

@@ -3,7 +3,6 @@ Configuration management for Kerkov
 """
 
 import asyncio
-import errno
 import json
 import logging
 import os
@@ -28,6 +27,7 @@ from pydantic import (
 from kerkov.core.json_state import load_json_file
 from kerkov.core.private_files import (
     FileLease,
+    is_lease_busy,
     prepare_private_parent,
     write_private_json,
 )
@@ -59,6 +59,7 @@ SUPPORTED_USER_SETTINGS = frozenset(
         "DEFAULT_OLLAMA_MODEL",
         "DEFAULT_CODEX_MODEL",
         "CODEX_DAYBREAK",
+        "CODEX_SIGN_IN",
         "DEFAULT_CUSTOM_MODEL",
         "CUSTOM_BASE_URL",
         "CUSTOM_CONTEXT_TOKENS",
@@ -86,6 +87,7 @@ CODEX_STATIC_FIELDS = {
     "CODEX_OAUTH_SCOPE": "codex_oauth_scope",
     "CODEX_BASE_URL": "codex_base_url",
     "CODEX_STATE_PATH": "codex_state_path",
+    "CODEX_PLAN_STATE_PATH": "codex_plan_state_path",
 }
 
 
@@ -293,6 +295,7 @@ class ConfigManager(BaseModel):
     codex_oauth_scope: Optional[str] = Field("openid profile email offline_access")
     codex_base_url: Optional[str] = Field("https://chatgpt.com/backend-api")
     codex_state_path: str = Field(DEFAULT_CODEX_STATE_PATH)
+    codex_plan_state_path: Optional[str] = Field(None)
     codex_account_id: Optional[str] = Field(None)
     codex_token_expires_at: Optional[str] = Field(None)
 
@@ -317,6 +320,7 @@ class ConfigManager(BaseModel):
         None, alias="CODEX_MODELS_CLIENT_VERSION"
     )
     codex_daybreak: str = Field("auto", alias="CODEX_DAYBREAK")
+    codex_sign_in: str = Field("browser", alias="CODEX_SIGN_IN")
     max_context_tokens: int = Field(50000, alias="MAX_CONTEXT_TOKENS")
     max_response_tokens: Optional[int] = Field(None, alias="MAX_RESPONSE_TOKENS")
     compaction_threshold_pct: float = Field(0.65, alias="COMPACTION_THRESHOLD_PCT")
@@ -471,6 +475,17 @@ class ConfigManager(BaseModel):
     session_dir: str = Field("data/sessions", alias="SESSION_DIR")
     auto_save_interval: int = Field(300, alias="AUTO_SAVE_INTERVAL")
 
+    @field_validator("compliance_projects_dir")
+    @classmethod
+    def anchor_compliance_projects(cls, value: str) -> str:
+        """Keep relative profile caches independent of the directory under assessment."""
+        path = _anchor_operator_path(value, Path.home() / ".kerkov")
+        if path is None or not value.strip():
+            raise ValueError(
+                "Use an absolute COMPLIANCE_PROJECTS_DIR or a path relative to ~/.kerkov"
+            )
+        return path
+
     @model_validator(mode="after")
     def validate_tool_output_preview(self) -> "ConfigManager":
         """Require at least one retained output character in the preview."""
@@ -592,6 +607,15 @@ class ConfigManager(BaseModel):
         choice = str(v or "auto").strip().lower() or "auto"
         if choice not in ("auto", "on", "off"):
             raise ValueError(f"CODEX_DAYBREAK must be auto, on or off, got {v!r}")
+        return choice
+
+    @field_validator("codex_sign_in", mode="before")
+    @classmethod
+    def validate_codex_sign_in(cls, v):
+        """Validate the Codex sign-in type; empty means `browser`."""
+        choice = str(v or "browser").strip().lower() or "browser"
+        if choice not in ("browser", "plan"):
+            raise ValueError(f"CODEX_SIGN_IN must be browser or plan, got {v!r}")
         return choice
 
     @field_validator("reasoning_effort", mode="before")
@@ -728,6 +752,7 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
             "CODEX_EXTRA_MODELS",
             "CODEX_MODELS_CLIENT_VERSION",
             "CODEX_DAYBREAK",
+            "CODEX_SIGN_IN",
             "MAX_CONTEXT_TOKENS",
             "MAX_RESPONSE_TOKENS",
             "COMPACTION_THRESHOLD_PCT",
@@ -760,6 +785,8 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
             "ZAP_STARTUP_TIMEOUT_SECONDS",
             "ZAP_DOCKER_IMAGE",
             "ZAP_DOCKER_CONTAINER_NAME",
+            "CINC_DOCKER_IMAGE",
+            "COMPLIANCE_PROJECTS_DIR",
             "KB_ENABLED",
             "MCP_ENABLED",
             "MCP_CONFIG_PATH",
@@ -801,6 +828,9 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
         ]
         if os.getenv(key) is not None
     }
+    for name in ("CINC_DOCKER_IMAGE", "COMPLIANCE_PROJECTS_DIR"):
+        if not (environment_config.get(name) or "").strip():
+            environment_config.pop(name, None)
     config_dict = _load_user_settings()
     config_dict.update(environment_config)
     # Only the trusted environment may name skill roots, never saved settings.
@@ -815,6 +845,10 @@ def load_config(env_file: Optional[str] = None) -> ConfigManager:
         )
     )
     config_dict["codex_state_path"] = codex_state_path
+    plan_state_path = config_dict.get("codex_plan_state_path")
+    config_dict["codex_plan_state_path"] = (
+        str(resolve_codex_state_path(str(plan_state_path))) if plan_state_path else None
+    )
 
     codex_state = _read_codex_settings(Path(codex_state_path))
 
@@ -1017,12 +1051,8 @@ def _locked_settings(path: Path) -> Iterator[None]:
             try:
                 lease = FileLease(lock)
             except OSError as exc:
-                # msvcrt.locking reports a busy byte range as EACCES.
-                busy = isinstance(exc, BlockingIOError) or (
-                    os.name == "nt" and exc.errno == errno.EACCES
-                )
                 remaining = deadline - time.monotonic()
-                if not busy or remaining <= 0:
+                if not is_lease_busy(exc) or remaining <= 0:
                     raise OSError(
                         exc.errno, "Could not lock user settings for writing", str(path)
                     ) from exc

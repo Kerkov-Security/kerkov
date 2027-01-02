@@ -56,8 +56,8 @@ def _image_as_link(
     token = tokens[idx]
     src = str(token.attrGet("src") or "")
     alt = _plain_text(token.children or [])
-    label = escapeHtml(alt or src)
-    if _inside_link(tokens, idx):
+    label = escapeHtml(alt if alt.strip() else src)
+    if not src or _inside_link(tokens, idx):
         return label
     return f'<a href="{escapeHtml(src)}" {_LINK_ATTRS}>{label}</a>'
 

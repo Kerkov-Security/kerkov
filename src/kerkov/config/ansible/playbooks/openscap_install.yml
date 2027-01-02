@@ -7,7 +7,7 @@
       ansible.builtin.assert:
         that:
           - ansible_facts['system'] == 'Linux'
-          - ansible_facts['distribution'] in ['Debian', 'Ubuntu', 'RedHat', 'Fedora']
+          - ansible_facts['distribution'] in ['Debian', 'Ubuntu', 'RedHat', 'Fedora', 'AlmaLinux', 'Rocky']
         fail_msg: Use the supported OpenSCAP package for this distribution.
 
     - name: Check whether OpenSCAP is already installed
@@ -45,7 +45,7 @@
           ansible.builtin.package:
             name: openscap-scanner
             state: present
-          when: ansible_facts['distribution'] in ['RedHat', 'Fedora']
+          when: ansible_facts['distribution'] in ['RedHat', 'Fedora', 'AlmaLinux', 'Rocky']
 
     - name: Verify the installed OpenSCAP scanner
       ansible.builtin.command:

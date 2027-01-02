@@ -388,6 +388,16 @@ class AnsibleTool(BaseTool):
                     if problems
                     else f"Ansible exited with code {command.exit_code}."
                 )
+                if summary.get("apt_lock_busy"):
+                    detail += (
+                        " APT could not acquire the package lock. Let the other package "
+                        "operation finish, then check the host before retrying."
+                    )
+                if summary.get("dnf_repo_unavailable"):
+                    detail += (
+                        " DNF could not load package repository metadata. Check the host's "
+                        "enabled repositories, mirrors and network access before retrying."
+                    )
                 error = f"{detail} See the saved log."
             return ToolResult(
                 success=success,

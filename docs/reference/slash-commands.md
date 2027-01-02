@@ -38,7 +38,7 @@ and `a|b` a choice. In an interactive terminal, `/provider`, `/model` and
 
 | Command | Aliases | Syntax | What it does |
 |---|---|---|---|
-| `/provider` | `/providers` | `/provider [<name>]` | Open the provider picker, or switch directly by name. Selecting Codex starts browser sign-in when needed; `custom` asks for an OpenAI-compatible endpoint. |
+| `/provider` | `/providers` | `/provider [<name>]` | Open the provider picker, or switch directly by name. Selecting Codex starts browser sign-in when needed. `/provider codex plan` uses the [ChatGPT plan sign-in](../guides/providers.md#sign-in-with-a-chatgpt-plan) and `/provider codex browser` returns to the default one. `custom` asks for an OpenAI-compatible endpoint. |
 | `/model` | `/models` | `/model [<name>]` | Open the model picker for the current provider, or switch directly by name. |
 | `/effort` | — | `/effort [low\|medium\|high\|xhigh\|max]` | Open the [reasoning effort](../guides/providers.md#reasoning-effort) picker, or set a level directly. Cancelling the picker shows the level, what the current model is sent and the level new agents use; the web console and `--message` show that without a picker. The choice is saved for future sessions. |
 | `/daybreak` | — | `/daybreak [on\|off\|auto]` | Show or set [OpenAI Daybreak](../guides/providers.md#openai-daybreak) access for the Codex provider. The choice is saved for future sessions. |
@@ -157,8 +157,8 @@ start a VM. Keep community machines on an isolated network.
 
 | Command | Aliases | Syntax | What it does |
 |---|---|---|---|
-| `/assess` | | `/assess \| /assess restart [run-id]` | Start a guided compliance assessment or pick a saved assessment to run again in the CLI, TUI or web console. |
-| `/workflow` | `/workflows` | `/workflow [list] \| /workflow compliance runs \| /workflow compliance show <run-id> \| /workflow compliance assess\|preview \| /workflow compliance apply\|reassess <run-id> \| /workflow compliance restart [run-id] \| /workflow ctf [start\|stop]` | List the guided workflows and the team roles they support, run one, or review its saved runs. |
+| `/assess` | | `/assess` · `/assess restart` · `/assess review [host]` · `/assess fix [host]` | Start or repeat a scan. In the CLI and TUI, choose a host to review checks or run automatic fixes. |
+| `/workflow` | `/workflows` | `/workflow [list]` · `/workflow compliance <action> [host:port]` · `/workflow ctf [start\|stop]` | List workflows, start one or review its saved results. See [compliance commands](tools/compliance.md#terminal-workflow). |
 
 `assess` and `preview` prompt for a recorded `ip` or `domain` asset, a baseline
 (or an existing profile project) and SSH settings, prefilled from SSH access
@@ -184,8 +184,14 @@ active. CTF targets Red; starting it in another mode only warns. In the web
 console, `/workflow ctf` and its CTF page do the same.
 
 Start compliance from Conversation with `/assess` or **run compliance**.
+Choose a [supported profile family](tools/compliance.md#openscap-community-profiles) under **Benchmark**. In a terminal,
+select the OS profile or type `rhel 10 cis` at the benchmark menu to search
+all profiles. In the browser, **Find matching profile** checks the host's
+platform before you choose whether to scan.
 Use `/assess restart` or **restart compliance** to select an earlier run.
-The Compliance panel also offers setup, reports and remediation.
+Use `/assess review` or `/assess fix` to choose a saved assessment. Search by host or
+benchmark, use ↑/↓ to move and press Enter to choose. Use Esc to cancel.
+In the browser, use **Review checks** or **Automatic fixes** on the assessment.
 
 ## Tools
 
@@ -201,7 +207,7 @@ The Compliance panel also offers setup, reports and remediation.
 | Command | Aliases | Syntax | What it does |
 |---|---|---|---|
 | `/auth` | `/credentials` | `/auth [set <target> [--session] \| remove <target>]` | Show, enter, or remove API credentials. `<target>` is a provider, tool, or profile env var; `--session` keeps a secret in memory only. |
-| `/logout` | `/signout` | `/logout [<target>]` | Remove a stored credential through a confirmed picker. |
+| `/logout` | `/signout` | `/logout [<target>]` | Remove a stored credential through a confirmed picker. Signing out of a ChatGPT plan (`/logout codex plan`) also revokes that sign-in at OpenAI. Other running sessions stop using a removed Codex sign-in at their next request. |
 
 !!! tip "See it in the CLI"
     `/help` lists all of the above; `/help <command>` prints one command's full

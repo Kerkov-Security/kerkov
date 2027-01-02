@@ -8,6 +8,7 @@ import pytest
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import Page, expect
 
+from kerkov.web.runtime.tool_calls import call_display
 from tests.web.resource_profile_browser_test import emit as emit_socket
 from tests.web.resource_profile_browser_test import (
     last_request,
@@ -103,7 +104,7 @@ def saved_preview(page: Page):
             "baseline_id": baseline_id if baseline else None,
             "scan": scan,
             "remediation": remediation,
-            "bootstrap_python": "bootstrap_python" in values,
+            "bootstrap_python": False,
         },
         "detail": "Review the saved plan before applying.",
         "plan": {
@@ -204,6 +205,9 @@ def test_multiple_container_ports_are_selectable_in_conversation(
     expect(page.locator('#compliance-form [name="user"]')).to_have_value("")
     picker = page.get_by_label("SSH endpoint")
     expect(picker).to_be_visible()
+    expect(page.locator("#compliance-view .inventory-primary:visible")).to_have_id(
+        "compliance-access-select"
+    )
     expect(page.locator("#compliance-customize")).to_have_attribute(
         "aria-expanded", "false"
     )
@@ -211,6 +215,7 @@ def test_multiple_container_ports_are_selectable_in_conversation(
     scan.click()
     card = page.get_by_role("article", name="Compliance assessment")
     expect(card).to_contain_text("Which SSH endpoint should I assess?")
+    expect(card.locator("button.inventory-primary")).to_have_count(0)
     assert sent(page, "compliance.run") == []
     option = card.get_by_role("button", name="example.com:2233 · root")
     option.click()
@@ -220,18 +225,19 @@ def test_multiple_container_ports_are_selectable_in_conversation(
     assert request["scan"]["port"] == 2233
 
 
-@pytest.mark.parametrize("openscap", [False, True])
-def test_assessment_records_a_new_host_from_conversation(dashboard: Page, openscap):
+@pytest.mark.parametrize("setup", ["recorded", "manual", "openscap"])
+def test_assessment_records_a_new_host_from_conversation(dashboard: Page, setup):
     page = dashboard
     snapshot(page, [])
     page.locator("#compliance-tab").click()
-    if openscap:
+    if setup == "openscap":
         page.locator("#compliance-customize").click()
         page.locator("#compliance-profile-options > summary").click()
         page.locator('[data-compliance-baseline="openscap"]').click()
     page.get_by_role("button", name="Scan host", exact=True).click()
     card = page.get_by_role("article", name="Compliance assessment")
     expect(card).to_contain_text("Which host should I assess?")
+    expect(card.locator("button.inventory-primary")).to_have_text("Use host")
     card.get_by_label("Hostname or IP address").fill("192.0.2.40")
     card.get_by_role("button", name="Use host").click()
     save = last_request(page, "inventory.save")
@@ -253,7 +259,7 @@ def test_assessment_records_a_new_host_from_conversation(dashboard: Page, opensc
             "entries": [new_host],
         },
     )
-    if openscap:
+    if setup == "openscap":
         expect(page.locator("#compliance-view")).to_be_visible()
         expect(page.locator("#compliance-status")).to_contain_text(
             "Inspect the datastream before scanning."
@@ -270,14 +276,45 @@ def test_assessment_records_a_new_host_from_conversation(dashboard: Page, opensc
         {
             **lookup,
             "resource": save["resource"],
-            "candidates": [_create_mock_access()],
+            "candidates": [] if setup == "manual" else [_create_mock_access()],
         },
     )
+    if setup == "manual":
+        discovery = last_request(page, "compliance.run")
+        assert "workflow_request" not in discovery
+        emit(page, "user.message.complete", {"message_id": discovery["message_id"]})
+        emit_socket(
+            page,
+            "inventory.ssh_access",
+            {
+                **last_request(page, "inventory.ssh_access"),
+                "resource": save["resource"],
+                "candidates": [],
+            },
+        )
+        review = card.locator("button.inventory-primary")
+        expect(review).to_have_text("Review SSH settings")
+        review.click()
+        expect(page.get_by_label("SSH user")).to_be_focused()
+        primary = page.locator("#compliance-view .inventory-primary:visible")
+        expect(primary).to_have_id("compliance-complete-settings")
+        connect(page)
+        expect(page.locator("#compliance-status")).to_be_empty()
+        expect(page.locator("#compliance-access-status")).to_contain_text(
+            "Connection details entered"
+        )
+        expect(primary).to_have_text("Done")
+        primary.click()
+        expect(primary).to_have_text("Scan host")
+        assert len(sent(page, "compliance.run")) == 1
+        primary.click()
+        expect(card.first).to_contain_text("SSH details available")
+        expect(review).to_have_count(0)
     run = last_request(page, "compliance.run")["workflow_request"]
     assert run["resource_id"] == 9
     assert run["scan"]["host"] == "192.0.2.40"
     expect(page.locator("#conversation-view")).to_be_visible()
-    expect(card).to_contain_text("192.0.2.40:2222")
+    expect(card.last).to_contain_text("192.0.2.40:2222")
 
 
 def test_assessment_prompts_in_conversation_when_multiple_hosts_exist(dashboard: Page):
@@ -408,6 +445,30 @@ def test_compliance_workflow_and_host_profiles_link_to_it(dashboard: Page):
     expect(page.locator("#compliance-host")).to_have_value("1")
 
 
+@pytest.mark.parametrize("width", [390, 1024, 1440])
+@pytest.mark.parametrize("from_profile", [True, False])
+def test_set_up_ssh_opens_the_selected_host_without_running_a_tool(
+    dashboard: Page, width, from_profile
+):
+    page = dashboard
+    page.set_viewport_size({"width": width, "height": 900})
+    open_profile(page)
+    if from_profile:
+        page.locator("#profile-ssh").click()
+    else:
+        page.locator("#profile-back").click()
+        page.locator("#inventory-ssh").click()
+    expect(page.locator("#compliance-host")).to_have_value("1")
+    expect(page.get_by_role("textbox", name="SSH user")).to_be_focused()
+    expect(page.get_by_role("textbox", name="SSH user")).to_be_in_viewport()
+    expect(page.get_by_role("textbox", name="SSH private key file")).to_be_visible()
+    expect(page.get_by_role("textbox", name="Trusted known_hosts file")).to_be_visible()
+    page.get_by_role("textbox", name="SSH user").fill("operator")
+    emit_access(page, [_create_mock_access()])
+    expect(page.get_by_role("textbox", name="SSH user")).to_have_value("operator")
+    assert not sent(page, "compliance.run")
+
+
 def test_builtin_baselines_need_no_profile_or_playbook_setup(dashboard: Page):
     page = dashboard
     open_compliance(page, configure=True)
@@ -444,6 +505,7 @@ def test_assessment_never_requests_remediation(dashboard: Page, baseline):
     request = last_request(page, "compliance.run")
     assert request["workflow_request"]["action"] == "assess"
     assert request["workflow_request"]["remediation"] is None
+    assert request["workflow_request"]["bootstrap_python"] is False
     emit(
         page,
         "user.message.accepted",
@@ -476,6 +538,7 @@ def test_preview_requests_check_mode_and_retains_connection_on_baseline_switch(
     request = last_request(page, "compliance.run")["workflow_request"]
     assert request["action"] == "preview"
     assert request["baseline_id"] == "ssh-essentials"
+    assert request["bootstrap_python"] is True
     assert request["scan"]["user"] == "audit"
     preview = page.get_by_role("article", name="Compliance preview")
     expect(preview).to_contain_text("example.com:2222")
@@ -539,6 +602,7 @@ def test_preview_requests_check_mode_and_retains_connection_on_baseline_switch(
     )
     emit(page, "user.message.complete", {"message_id": message_id})
     expect(preview).to_contain_text("Ansible check mode predicts 1 task change.")
+    expect(preview).to_contain_text("Apply can install missing Python 3")
     expect(preview).to_contain_text("Install managed SSH drop-in")
     expect(preview).to_contain_text("Set global X11Forwarding to no.")
     expect(page.locator("#message-stream > :last-child")).to_have_attribute(
@@ -551,6 +615,7 @@ def test_preview_requests_check_mode_and_retains_connection_on_baseline_switch(
     applied = last_request(page, "compliance.run")
     assert applied["workflow_request"]["preview_id"] == record["id"]
     assert applied["workflow_request"]["scan"] == request["scan"]
+    assert applied["workflow_request"]["bootstrap_python"] is True
     remediation = page.get_by_role("article", name="Compliance remediation")
     expect(remediation).to_contain_text("example.com:2222")
     emit(page, "tool.start", {"name": "ansible", "params": {"check": False}})
@@ -609,6 +674,28 @@ def test_custom_remediation_requires_a_single_host_alias(dashboard: Page):
     page.get_by_role("button", name="Apply fixes", exact=True).click()
     run = last_request(page, "compliance.run")["workflow_request"]["remediation"]
     assert run["profile"] == "linux_lab" and run["limit"] == "server_one"
+
+
+def test_custom_preview_checks_python_without_installing_it(dashboard: Page):
+    page = dashboard
+    open_compliance(page, configure=True)
+    connect(page)
+    page.locator('[data-compliance-baseline="custom"]').click()
+    page.locator("#compliance-custom summary").click()
+    for name, value in {
+        "profile": "profiles/custom",
+        "automation_profile": "linux_lab",
+        "playbook": "hardening",
+        "host_alias": "server_one",
+    }.items():
+        page.locator(f'#compliance-form [name="{name}"]').fill(value)
+    show_failed_assessment(page)
+    page.get_by_role("button", name="Preview fixes", exact=True).click()
+    request = last_request(page, "compliance.run")["workflow_request"]
+    assert request["action"] == "preview"
+    assert request["bootstrap_python"] is True
+    assert request["remediation"]["check"] is True
+    assert request["remediation"]["bootstrap_python"] is True
 
 
 def test_connection_clears_on_identity_change_and_results_clear_on_engagement_reset(
@@ -942,7 +1029,7 @@ def test_existing_project_identity_and_dependencies_are_visible(dashboard: Page,
     card.click()
     page.locator("#compliance-custom summary").click()
     expect(page.locator("#compliance-custom")).to_contain_text(
-        "does not require an Ansible playbook"
+        "Scan host does not require an Ansible playbook"
     )
     page.locator('#compliance-form [name="profile"]').fill("/profiles/upstream-project")
     page.locator('#compliance-form [name="inputs_file"]').fill("/profiles/inputs.yml")
@@ -1060,6 +1147,108 @@ def test_scan_host_stops_after_unsuccessful_access_lookup(dashboard: Page, stopp
     assert len(sent(page, "compliance.run")) == 1
 
 
+def test_incomplete_ssh_endpoint_focuses_the_missing_file(dashboard: Page):
+    page = dashboard
+    open_compliance(page)
+    partial = _create_mock_access(port=2223, entry_id=42, known_hosts_file="")
+    partial["complete"] = False
+    emit_access(page, [_create_mock_access(), partial])
+    page.get_by_role("button", name="Scan host", exact=True).click()
+    card = page.get_by_role("article", name="Compliance assessment")
+    card.get_by_role("button", name="example.com:2223 · root").click()
+    review = card.locator("button.inventory-primary")
+    expect(review).to_have_text("Review SSH settings")
+    review.click()
+    trust = page.get_by_label("Trusted known_hosts file")
+    expect(trust).to_be_focused()
+    port = page.get_by_label("SSH port")
+    port.fill("70000")
+    trust.fill("/keys/host-2223")
+    expect(page.locator("#compliance-status")).to_contain_text("incomplete SSH")
+    expect(page.locator("#compliance-connection-summary")).to_have_text("Set up access")
+    port.fill("2223")
+    expect(page.locator("#compliance-status")).to_be_empty()
+    assert sent(page, "compliance.run") == []
+
+
+def test_failed_lookup_review_expires_on_host_change(dashboard: Page):
+    page = dashboard
+    entries, _ = open_compliance(page)
+    page.get_by_role("button", name="Scan host", exact=True).click()
+    lookup = last_request(page, "inventory.ssh_access")
+    emit(page, "inventory.error", {**lookup, "detail": "Access unavailable"})
+    card = page.get_by_role("article", name="Compliance assessment")
+    review = card.locator("button.inventory-primary")
+    expect(review).to_have_text("Review SSH settings")
+    other = dict(
+        entries[0], id=9, entry={"kind": "domain", "value": "other.example.com"}
+    )
+    snapshot(page, [other])
+    expect(review).to_have_count(0)
+    assert sent(page, "compliance.run") == []
+
+
+@pytest.mark.parametrize("change_host", [False, True])
+def test_resume_loads_history_after_the_workspace_opens(dashboard: Page, change_host):
+    from tests.web.engagement_panel_browser_test import resumed, select
+
+    page = dashboard
+    initial = last_request(page, "inventory.list")
+    snapshot(page, [], request_id=initial["request_id"])
+    page.locator("#engagement-tab").click()
+    select(page)
+    page.get_by_role("button", name="Resume engagement", exact=True).click()
+
+    # Retirement publishes the new inventory context before attaching a workspace.
+    context = "new-inventory"
+    inventory = {"context_id": context, "available": True}
+    emit_socket(
+        page,
+        "inventory.snapshot",
+        {**inventory, "engagement_id": None, "request_id": "", "entries": []},
+    )
+    resumed(page, messages=[])
+    page.wait_for_function(
+        "id => testSocket.sent.some(m => m.type === 'inventory.list' && m.request_id !== id)",
+        arg=initial["request_id"],
+    )
+    requests = sent(page, "compliance.list")
+    entries, _ = profile_fixture()
+    entries.append(
+        {
+            **entries[0],
+            "id": 9,
+            "entry": {"kind": "domain", "value": "other.example.com"},
+        }
+    )
+    active = {**inventory, "engagement_id": "saved-one", "entries": entries}
+    emit_socket(
+        page,
+        "inventory.snapshot",
+        {**active, "request_id": last_request(page, "inventory.list")["request_id"]},
+    )
+    assert sent(page, "compliance.list")[len(requests) :] == [
+        {"type": "compliance.list", "context_id": context}
+    ]
+    assert not any(request["context_id"] == context for request in requests)
+    page.locator("#compliance-tab").click()
+    if change_host:
+        page.locator("#compliance-host").select_option("9")
+    record = saved_preview(page)
+    record.update(label="RHEL 9 STIG", status="attention")
+    record["request"].update(action="assess", remediation=None)
+    emit_socket(page, "compliance.snapshot", {"context_id": context, "runs": [record]})
+    emit_socket(page, "compliance.snapshot", {"context_id": "context-1", "runs": []})
+    emit_socket(page, "inventory.snapshot", {**active, "request_id": ""})
+    expect(page.locator("#compliance-history")).to_contain_text("RHEL 9 STIG")
+    expect(page.locator("#compliance-host")).to_have_value("9" if change_host else "1")
+    if change_host:
+        expect(page.locator("#compliance-result")).to_be_hidden()
+    else:
+        expect(page.locator("#compliance-result-detail")).to_contain_text("RHEL 9 STIG")
+    assert len(sent(page, "compliance.list")) == len(requests) + 1
+
+
 def test_switching_hosts_cancels_a_pending_one_click_assessment(dashboard: Page):
     page = dashboard
     entries, _ = open_compliance(page)
@@ -1143,6 +1332,8 @@ def test_profile_filters_preserve_selection_and_connection(
 def test_setup_status_opens_first_missing_assessment_setting(dashboard: Page):
     page = dashboard
     open_compliance(page, configure=True)
+    primary = page.locator("#compliance-view button.inventory-primary:visible")
+    expect(primary).to_have_text("Complete missing settings →")
     expect(page.locator("#compliance-settings-status")).to_contain_text(
         "Scan host looks up SSH access"
     )
@@ -1159,7 +1350,9 @@ def test_setup_status_opens_first_missing_assessment_setting(dashboard: Page):
         "Ready to assess"
     )
     expect(page.locator("#compliance-complete-settings")).to_be_hidden()
+    expect(primary).to_have_text("Done")
     page.locator('[name="port"]').fill("0")
+    expect(primary).to_have_text("Complete missing settings →")
     expect(page.locator("#compliance-settings-status")).to_contain_text(
         "Review the missing details"
     )
@@ -1207,16 +1400,26 @@ def test_assessment_progress_approvals_and_result_link_in_conversation(
         )
 
     update("running", "assessment", "Readiness checks complete.")
-    emit(page, "tool.start", {"name": "compliance_scan", "params": {}})
+    emit(
+        page,
+        "tool.start",
+        {
+            "name": "compliance_scan",
+            "params": {"host": "example.com"},
+            "display": call_display("compliance_scan", {"host": "example.com"}),
+        },
+    )
     expect(card).to_contain_text("Assessing baseline…")
     activity = page.locator("#message-stream")
-    expect(activity).to_contain_text("Tool requested: compliance_scan")
+    call = activity.locator(".tool-call .activity-title")
+    expect(call).to_have_text("compliance_scan example.com · running")
     emit(
         page,
         "tool.result",
         {"name": "compliance_scan", "success": True, "output": "Scan evidence saved."},
     )
-    expect(activity).to_contain_text("Tool finished: compliance_scan")
+    expect(call).to_have_text("compliance_scan example.com")
+    expect(call).to_be_visible()
     emit(page, "log.warning", {"message": "Review skipped checks."})
     expect(activity).to_contain_text("Review skipped checks.")
 
@@ -1280,6 +1483,9 @@ def test_failed_assessment_offers_preview_in_conversation(dashboard: Page):
     emit(page, "user.message.complete", {"message_id": message_id})
     assessment = page.get_by_role("article", name="Compliance assessment")
     preview = assessment.get_by_role("button", name="Preview fixes")
+    expect(assessment.locator("button.inventory-primary:visible")).to_have_text(
+        "Preview fixes"
+    )
     expect(preview).to_have_accessible_description(
         "Preview fixes uses Ansible check mode, which can still make changes. Tool approvals still apply."
     )
@@ -1377,10 +1583,16 @@ def test_fix_actions_follow_failed_scan_and_selected_profile(dashboard: Page):
     record = show_failed_assessment(page)
     result = page.locator("#compliance-result")
     expect(result.get_by_role("button", name="Preview fixes")).to_be_visible()
+    primary = page.locator("#compliance-view button.inventory-primary:visible")
+    expect(primary).to_have_text("Preview fixes")
     expect(apply).to_be_hidden()
     page.locator("#compliance-setup > summary").click()
     expect(preview).to_be_visible()
+    expect(primary).to_have_text("Done")
+    page.locator("#compliance-customize-done").click()
+    expect(primary).to_have_text("Preview fixes")
     page.locator('[data-compliance-baseline="ssh-essentials"]').click()
+    expect(primary).to_have_text("Scan host")
     expect(preview).to_be_hidden()
     expect(result.get_by_text("Saved assessment", exact=True)).to_be_visible()
     expect(result).to_contain_text("example.com:2222 · Linux account protection")
@@ -1545,6 +1757,9 @@ def test_connection_failure_reopens_settings_without_resubmitting(
     emit(page, "user.message.complete", message)
     card = page.get_by_role("article", name="Compliance assessment")
     expect(card).to_contain_text("Check the SSH connection.")
+    expect(card.locator(".inventory-primary:visible")).to_have_text(
+        "Review SSH settings"
+    )
     card.get_by_role("button", name="Review SSH settings").click()
     expect(page.locator("#compliance-view")).to_be_visible()
     expect(
@@ -1692,17 +1907,30 @@ def test_reassessment_is_disabled_without_prepared_profile(dashboard: Page):
     expect(page.locator("#compliance-reassess")).to_be_disabled()
 
 
-def test_python_installation_is_an_explicit_restored_option(dashboard: Page):
+@pytest.mark.parametrize("bootstrap", [False, True])
+def test_apply_preserves_the_saved_python_setting(dashboard: Page, bootstrap):
     page = dashboard
     open_compliance(page, configure=True)
     connect(page)
-    option = page.locator('#compliance-form [name="bootstrap_python"]')
-    expect(option).not_to_be_checked()
-    option.check()
-    review_saved_preview(page)
+    notice = "Apply can install missing Python 3"
+    expect(page.locator('[name="bootstrap_python"]')).to_have_count(0)
+    expect(page.locator("#compliance-action-help")).to_contain_text(notice)
+    record = saved_preview(page)
+    record["request"]["bootstrap_python"] = bootstrap
+    emit_socket(
+        page,
+        "compliance.snapshot",
+        {"context_id": "context-1", "runs": [record]},
+    )
+    page.get_by_role("button", name="Open saved preview", exact=True).click()
+    preview = page.get_by_role("article", name="Compliance preview")
+    if bootstrap:
+        expect(preview).to_contain_text(notice)
+    else:
+        expect(preview).not_to_contain_text(notice)
     page.get_by_role("button", name="Apply fixes", exact=True).click()
     request = last_request(page, "compliance.run")["workflow_request"]
-    assert request["bootstrap_python"] is True
+    assert request["bootstrap_python"] is bootstrap
 
 
 @pytest.mark.parametrize(
@@ -1817,8 +2045,14 @@ def test_adding_a_host_returns_to_compliance(dashboard: Page):
     entries, _ = open_compliance(page)
     page.get_by_role("button", name="+ Add host").click()
     expect(page.locator("#inventory-kind")).to_have_value("ip")
+    expect(page.locator("#inventory-add")).to_be_hidden()
+    expect(page.get_by_role("button", name="Add resource", exact=True)).to_be_visible()
+    page.locator("#inventory-cancel").click()
+    expect(page.locator("#inventory-add")).to_be_visible()
+    page.locator("#compliance-tab").click()
+    page.get_by_role("button", name="+ Add host").click()
     page.locator("#inventory-value").fill("192.0.2.12")
-    page.locator("#inventory-save").click()
+    page.get_by_role("button", name="Add resource", exact=True).click()
     request = last_request(page, "inventory.save")
     emit_socket(
         page,
@@ -1871,6 +2105,9 @@ def test_close_setup_restores_the_original_restart_action(
     page.locator('[data-compliance-baseline="ssh-essentials"]').click()
     toggle.press("Enter")
     expect(restart).to_be_enabled()
+    expect(
+        page.locator("#compliance-view button.inventory-primary:visible")
+    ).to_have_text("Restart assessment")
     expect(toggle).to_contain_text("Linux account protection")
     expect(toggle).to_contain_text("Edit setup")
     assert not sent(page, "compliance.run")

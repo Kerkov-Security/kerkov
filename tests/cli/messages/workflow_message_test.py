@@ -21,6 +21,7 @@ def _create_mock_cli(mode=ModeType.PURPLE):
     return SimpleNamespace(
         console=Console(record=True, width=160, color_system=None),
         mode_manager=manager,
+        tool_approval_helper=SimpleNamespace(non_interactive_auto_approve=False),
     )
 
 
@@ -83,7 +84,8 @@ def test_runs_lists_saved_records_and_flags_abandoned_ones(tmp_path):
     previewed = _create_mock_record(tmp_path)
     abandoned = _create_mock_record(tmp_path, status="running")
     text = _run(_create_mock_cli(), "/workflow compliance runs", tmp_path)
-    assert previewed["id"][:12] in text and abandoned["id"][:12] in text
+    assert previewed["id"][:12] not in text and abandoned["id"][:12] not in text
+    assert "192.0.2.1" in text and "/assess review" in text
     assert "previewed" in text
     # No terminal run is live, so a record still marked running was abandoned.
     assert "interrupted" in text and "running" not in text
@@ -98,16 +100,14 @@ def test_show_accepts_a_unique_prefix_and_renders_the_run(tmp_path):
     record = _create_mock_record(tmp_path, run_id="abcdef" + "0" * 26)
     text = _run(_create_mock_cli(), "/workflow compliance show ABCDEF", tmp_path)
     assert "Preview ready for review · 192.0.2.1 · Fixture baseline" in text
-    assert f"Run {record['id']}" in text
+    assert record["id"] not in text
 
 
 def test_show_rejects_short_ambiguous_and_unknown_prefixes(tmp_path):
     _create_mock_record(tmp_path, run_id="abcdef1" + "0" * 25)
     _create_mock_record(tmp_path, run_id="abcdef2" + "0" * 25)
     cli = _create_mock_cli()
-    assert "at least 6 characters" in _run(
-        cli, "/workflow compliance show abc", tmp_path
-    )
+    assert "No matching results" in _run(cli, "/workflow compliance show abc", tmp_path)
     assert "matches several runs" in _run(
         cli, "/workflow compliance show abcdef", tmp_path
     )
@@ -118,7 +118,7 @@ def test_show_rejects_short_ambiguous_and_unknown_prefixes(tmp_path):
 
 def test_unknown_action_prints_usage(tmp_path):
     text = _run(_create_mock_cli(), "/workflow compliance frobnicate", tmp_path)
-    assert "Use /workflow compliance runs" in text
+    assert "Use /assess" in text
 
 
 def _create_mock_ctf_cli(tmp_path, mode=ModeType.RED, provider=True):

@@ -23,7 +23,7 @@ function Install-Kerkov {
             { $_ -in '-h', '--help' } {
                 Write-Host @'
 Usage: install.ps1 [--web] [--chromium | --no-chromium] [--no-modify-path]
-  $env:VERSION='0.2.0'           Install this stable release (default: latest release).
+  $env:VERSION='0.3.0'           Install this stable release (default: latest release).
   $env:INSTALL_DIR='C:\path\bin' Executable directory (default: ~\.kerkov\bin).
   $env:KERKOV_WHEEL_URL='URL'    Test a built wheel via HTTPS or file URL (requires VERSION).
   --web                 Include the experimental web console dependencies.
@@ -70,7 +70,7 @@ Usage: install.ps1 [--web] [--chromium | --no-chromium] [--no-modify-path]
             $version = "$($release.tag_name)"
         } catch {
             Write-Fail 'Could not resolve a release. Check your connection/GitHub rate limit.'
-            Write-Fail "To select an existing release explicitly, set `$env:VERSION='0.2.0'."
+            Write-Fail "To select an existing release explicitly, set `$env:VERSION='0.3.0'."
             return 1
         }
     }

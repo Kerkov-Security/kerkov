@@ -164,8 +164,10 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   Preparation requires the reviewed commit, downloads through GitHub, and runs
   Cinc offline. The global `COMPLIANCE_PROJECTS_DIR` cache lives outside the root
   workspace. Refresh publishes atomically and prunes old generations under lock.
-- `COMPLIANCE_PROJECTS_DIR/scap/` caches pinned SCAP content and `custom/`
-  holds operator-authored checks. Preserve `custom/` when clearing downloads.
+- `COMPLIANCE_PROJECTS_DIR/scap/` caches verified releases and distribution
+  builds. Resolve upstream updates only for fresh scans or imports. Preserve
+  saved release and file digests through fixes, verification and recovery.
+  Preserve operator-authored checks in `custom/` when clearing downloads.
 - `compliance_report` imports Cinc/InSpec JSON or OpenSCAP XML offline. Keep
   execution status separate from control outcomes. Skipped, errored, empty and
   waived checks do not pass. Preserve raw evidence and bounded summaries.
@@ -409,10 +411,10 @@ MkDocs (`mkdocs.yml`) publishes `docs/` except `docs/background/`.
   secrets through masked prompts, session storage, OS keyring or a protected
   fallback file — reuse the credential, private-file and subprocess-environment
   helpers, and keep provider/tool keys out of chat, logs and ordinary settings.
-- Codex static configuration is copied from `config/codex.example.json` to
-  `config/codex.json`; OAuth state defaults to `data/providers/codex/auth.json`
-  and non-secret runtime settings to `~/.kerkov/settings.json`. Keep generated
-  state and secrets out of commits.
+- Copy `config/codex.example.json` to `config/codex.json` for static Codex settings.
+  OAuth state defaults to `data/providers/codex/auth.json`; the plan sign-in
+  (`plan_auth.py`) shares no state, endpoint or token. Keep generated state and
+  secrets out of commits.
 - The web console has no user accounts: preserve loopback, host/origin/token
   checks and cleanup. OAuth tokens stay on the server; the browser receives only
   the authorize URL. See `docs/concepts/web-architecture.md` for coordination.

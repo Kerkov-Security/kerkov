@@ -1532,10 +1532,6 @@ p.command-reply-body {
 
 .activity-group > summary:hover { color: var(--text); }
 
-.activity-group.has-issues > summary {
-  color: var(--warning);
-}
-
 .activity-events {
   display: grid;
   gap: 5px;
@@ -1544,20 +1540,107 @@ p.command-reply-body {
   border-inline-start: 1px solid var(--control-line);
 }
 
-.activity-events > .activity-item {
+/* Calls and notices that never fold sit in the transcript beside the groups. */
+:is(.activity-events, .message-stream) > .activity-item {
   background: transparent;
   padding: 3px 0;
   border: 0;
   font: 13px/1.6 var(--sans);
 }
 
-.activity-events > .activity-item .dot { margin-top: 8px; }
-.activity-events .activity-detail { font: 12px/1.6 var(--mono); }
-.activity-events > [data-failed="true"] .dot { background: var(--danger); }
-.activity-events > [data-attention="true"] .dot { background: var(--warning); }
+:is(.activity-events, .message-stream) > .activity-item > .dot { margin-top: 8px; }
+:is(.activity-events, .message-stream) > .activity-item .activity-detail { font: 12px/1.6 var(--mono); }
+:is(.activity-events, .message-stream) > [data-failed="true"] > .dot { background: var(--danger); }
+:is(.activity-events, .message-stream) > [data-attention="true"] > .dot { background: var(--warning); }
 
 @media (pointer: coarse) {
   .activity-group summary { padding-block: 12px; }
+}
+
+.message-stream > .activity-item {
+  padding-inline: 6px;
+  width: 100%;
+  max-width: 880px;
+  align-self: center;
+  flex-shrink: 0;
+}
+
+.message-stream > :is(.activity-group, .activity-item) + :is(.activity-group, .activity-item) {
+  margin-top: -16px;
+}
+
+.activity-item.tool-call {
+  grid-template-columns: 12px minmax(0, 1fr);
+}
+
+.activity-item[data-attention="true"] > :not(.dot),
+.activity-item[data-attention="true"] .activity-title,
+.tool-call[data-state="awaiting_approval"] :is(.tool-glyph, .tool-suffix),
+.tool-call:is([data-state="denied"], [data-state="denied_by_rule"], [data-state="not_run"]) :is(.tool-glyph, .tool-suffix),
+.tool-call:is([data-state="interrupted"], [data-state="skipped"], [data-state="unknown"]) :is(.tool-glyph, .tool-suffix) {
+  color: var(--warning);
+}
+
+.activity-item[data-failed="true"] > :not(.dot),
+.activity-item[data-failed="true"] .activity-title,
+.tool-call[data-state="failed"] :is(.tool-glyph, .tool-suffix),
+.tool-error {
+  color: var(--danger);
+}
+
+.tool-glyph {
+  color: var(--accent);
+  text-align: center;
+}
+
+.tool-call:is([data-state="starting"], [data-state="running"]) > .tool-glyph {
+  width: 9px;
+  height: 9px;
+  margin: 6px auto 0;
+  border: 1.5px solid var(--accent);
+  border-top-color: transparent;
+  border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tool-call:is([data-state="starting"], [data-state="running"]) > .tool-glyph {
+    animation: tool-running 1s linear infinite;
+  }
+}
+
+@keyframes tool-running {
+  to { transform: rotate(1turn); }
+}
+
+.tool-suffix {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.tool-error {
+  grid-column: 2;
+  margin: 0;
+}
+
+.tool-fields {
+  display: grid;
+}
+
+.tool-field-name {
+  margin-top: 8px;
+  color: var(--subtle);
+}
+
+.tool-field-name + .activity-detail {
+  margin-top: 2px;
+}
+
+.activity-hidden {
+  align-self: center;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
 }
 
 .dot {

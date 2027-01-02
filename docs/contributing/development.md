@@ -86,6 +86,16 @@ or saved data, for example `feat(cli)!: Replace the recon mode with red`.
 Editing the title reruns the check. Dependabot pull requests are exempt. To add
 a type or scope, change this page and `.github/workflows/pr-title.yml` together.
 
+## Review and merging
+
+Outside contributors work from a fork and open a pull request against `main`.
+Every pull request needs an approving review from a maintainer listed in
+`.github/CODEOWNERS`, and only maintainers can merge. Pushing new commits
+dismisses earlier approvals. Maintainers can bypass the review requirement.
+
+Claude may also review a pull request. Its approval is advice to the maintainers
+and does not replace theirs.
+
 ## Local checks
 
 `pyproject.toml` configures these local checks. Limit formatting to the files
@@ -142,6 +152,25 @@ Black owns whitespace and line wrapping, but two conventions are on you:
     The Anthropic provider lives at `src/kerkov/providers/anthrophic_provider.py`.
     The misspelling is deliberate for now — do not rename the file without
     coordinating, because imports and tooling reference it by that path.
+
+## Cutting a release
+
+Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`. It tests and builds
+the package, uploads it to [PyPI](https://pypi.org/project/kerkov/), then creates
+the GitHub release from the same files. PyPI goes first so an update notice
+never points to a version that PyPI does not have.
+
+1. Set `version` in `pyproject.toml`, run `uv lock` and merge the change.
+2. Tag that commit on `main` with the same version and push the tag.
+
+PyPI never accepts the same version twice. To replace a bad release, yank it on
+PyPI and publish a new version. If the PyPI job fails before uploading, fix the
+cause and rerun the failed jobs.
+
+The upload uses [Trusted Publishing](https://docs.pypi.org/trusted-publishers/),
+so the repository stores no PyPI token. The publisher on PyPI must name the
+`Kerkov-Security/kerkov` repository, the `release.yml` workflow and the `pypi`
+environment.
 
 ## Related
 

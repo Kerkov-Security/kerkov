@@ -268,13 +268,18 @@ class EngagementMetadata(BaseModel):
         return [name for name in value if isinstance(name, str)]
 
 
-def _parse_metadata(record: Any) -> EngagementMetadata:
+def _parse_metadata(record: Any, store_dir: Path) -> EngagementMetadata:
     if not isinstance(record, dict) or record.get("type") != "metadata":
         raise ValueError("Expected an engagement metadata header")
     verbosity, approval_mode = _metadata_settings(record)
-    return EngagementMetadata.model_validate(
+    metadata = EngagementMetadata.model_validate(
         {**record, "verbosity": verbosity, "approval_mode": approval_mode}
     )
+    # Older agents recorded the path used to resume their parent.
+    metadata.parent_engagement_id = _engagement_tree_id(
+        store_dir, metadata.parent_engagement_id
+    )
+    return metadata
 
 
 def local_transcript_id(store_dir: Path, engagement_id: str) -> Optional[str]:
@@ -284,16 +289,27 @@ def local_transcript_id(store_dir: Path, engagement_id: str) -> Optional[str]:
         try:
             if not path.parent.samefile(store_dir):
                 return None
-        except OSError:
+        except (OSError, ValueError):
             return None
     return path.stem
 
 
-def read_engagement_header(path: Path) -> Optional[EngagementMetadata]:
+def _engagement_tree_id(store_dir: Path, engagement_id: Optional[str]) -> Optional[str]:
+    """Link local transcripts by filename and keep external paths distinct."""
+    if not engagement_id:
+        return engagement_id
+    return local_transcript_id(store_dir, engagement_id) or engagement_id
+
+
+def read_engagement_header(
+    path: Path, *, store_dir: Optional[Path] = None
+) -> Optional[EngagementMetadata]:
     """Read only the first physical line, even if later records contain invalid UTF-8."""
     try:
         with path.open("rb") as stream:
-            return _parse_metadata(json.loads(stream.readline()))
+            return _parse_metadata(
+                json.loads(stream.readline()), store_dir or path.parent
+            )
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as exc:
@@ -517,7 +533,9 @@ class EngagementStore:
             verbosity=verbosity,
             approval_mode=approval_mode,
             kind=kind,
-            parent_engagement_id=parent_engagement_id,
+            parent_engagement_id=_engagement_tree_id(
+                self.store_dir, parent_engagement_id
+            ),
             parent_call_id=parent_call_id,
             agent_type=agent_type,
             task_instruction=task_instruction,
@@ -664,7 +682,7 @@ class EngagementStore:
 
         metadata = _scan_transcript(path, count_message)
         if (
-            _parse_metadata(metadata).id != self._recorded_id
+            _parse_metadata(metadata, self.store_dir).id != self._recorded_id
             or count != self._message_count
         ):
             raise ValueError("The selected conversation has changed.")
@@ -859,7 +877,7 @@ class EngagementStore:
         messages: List[Message] = []
         try:
             header = _scan_transcript(path, messages.append)
-            metadata = _parse_metadata(header)
+            metadata = _parse_metadata(header, self.store_dir)
         except ValueError as exc:
             logger.warning(
                 f"Malformed metadata for {path.name}: {_describe_record_error(exc)}"
@@ -903,7 +921,9 @@ class EngagementStore:
         appended after the header, use `read_snapshot`, `load_engagement`
         or `list_engagements`.
         """
-        return read_engagement_header(self._engagement_path(engagement_id))
+        return read_engagement_header(
+            self._engagement_path(engagement_id), store_dir=self.store_dir
+        )
 
     def parent_engagement_id_of(self, engagement_id: str) -> Optional[str]:
         """The engagement that spawned this one, or None for a root.
@@ -942,8 +962,7 @@ class EngagementStore:
     def _listing_cache_path(self, engagement_id: str) -> Path:
         return self.store_dir / "index" / f"{engagement_id}.json"
 
-    @staticmethod
-    def _listing_info(record: dict[str, Any], expected_id: str) -> EngagementInfo:
+    def _listing_info(self, record: dict[str, Any], expected_id: str) -> EngagementInfo:
         """Use the same validation for cached and freshly scanned listings."""
         metadata = record["metadata"]
         if not isinstance(metadata, dict) or metadata.get("id") != expected_id:
@@ -952,7 +971,7 @@ class EngagementStore:
         if type(count) is not int or count < 0:
             raise ValueError("Invalid message count")
         verbosity, approval_mode = _metadata_settings(metadata)
-        return EngagementInfo.model_validate(
+        listing = EngagementInfo.model_validate(
             {
                 **metadata,
                 "verbosity": verbosity,
@@ -962,6 +981,10 @@ class EngagementStore:
             },
             strict=True,
         )
+        listing.parent_engagement_id = _engagement_tree_id(
+            self.store_dir, listing.parent_engagement_id
+        )
+        return listing
 
     def _listing_record(self, path: Path) -> EngagementInfo:
         """Folded metadata, message count and display title for one transcript.
@@ -1117,9 +1140,11 @@ class EngagementStore:
         """Every agent sub-run below an engagement, deepest first."""
         children: dict[str, List[str]] = {}
         for path in self.store_dir.glob("*.jsonl"):
-            parent = self.parent_engagement_id_of(path.stem)
-            if parent is not None:
-                children.setdefault(parent, []).append(path.stem)
+            header = read_engagement_header(path)
+            if header is None or header.id != path.stem:
+                continue
+            if header.parent_engagement_id is not None:
+                children.setdefault(header.parent_engagement_id, []).append(path.stem)
         found: List[str] = []
         frontier = [engagement_id]
         while frontier:

@@ -112,11 +112,16 @@ def test_images_render_as_a_link_named_by_alt_text_without_a_bang():
     )
 
 
-def test_image_without_alt_text_is_labelled_by_its_url():
-    assert render_markdown("![](https://example.com/s.png)") == (
+@pytest.mark.parametrize("alt", ["", "  \t "])
+def test_image_without_alt_text_is_labelled_by_its_url(alt: str) -> None:
+    assert render_markdown(f"![{alt}](https://example.com/s.png)") == (
         '<p><a href="https://example.com/s.png" target="_blank" '
         'rel="noopener noreferrer">https://example.com/s.png</a></p>\n'
     )
+
+
+def test_image_without_a_destination_keeps_only_escaped_text() -> None:
+    assert render_markdown("![<chart>]()![]()") == "<p>&lt;chart&gt;</p>\n"
 
 
 def test_image_alt_text_is_escaped():

@@ -18,7 +18,10 @@ def start(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     monkeypatch.setattr(update_command, "is_installed_build", lambda: True)
     monkeypatch.setattr(update_command.metadata, "version", lambda _: "1.0.0")
     package = MagicMock()
-    package.read_text.side_effect = {"INSTALLER": "uv"}.get
+    package.read_text.side_effect = {
+        "INSTALLER": "uv",
+        "direct_url.json": '{"url":"https://example.test/kerkov.whl","archive_info":{}}',
+    }.get
     monkeypatch.setattr(update_command.metadata, "distribution", lambda _: package)
     return start
 

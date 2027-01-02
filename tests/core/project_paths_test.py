@@ -1,5 +1,6 @@
 """Asset discovery must work without a source checkout or trusted cwd."""
 
+import os
 from pathlib import Path
 from unittest.mock import patch
 
@@ -55,7 +56,18 @@ def test_explicit_http_profile_path_is_preserved():
     )
 
 
-@pytest.mark.parametrize("name", ["../outside", "/tmp/outside"])
+_WINDOWS_ONLY = pytest.mark.skipif(os.name != "nt", reason="Windows drive paths")
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "../outside",
+        "/tmp/outside",
+        pytest.param("C:outside", marks=_WINDOWS_ONLY),
+        pytest.param("D:outside", marks=_WINDOWS_ONLY),
+    ],
+)
 def test_asset_paths_cannot_escape(name):
     with pytest.raises(ValueError):
         resolve_project_dir(name)

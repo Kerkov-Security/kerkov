@@ -20,6 +20,8 @@ from kerkov.core.private_files import prepare_private_parent
 from kerkov.tools.ansible_tool import AnsibleParams
 from kerkov.tools.compliance_scan_tool import ComplianceScanParams
 
+MAX_RECORD_BYTES = 2 * 1024 * 1024
+
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -41,6 +43,7 @@ class WorkflowRequest(BaseModel):
     community_fixes_of: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     community_fix_id: str | None = Field(default=None, pattern=r"^[a-z0-9_-]{1,64}$")
     scap_fixes_of: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+    scap_selection: Literal["automatic"] | None = None
     scap_rule_ids: (
         list[Annotated[str, Field(pattern=r"^[A-Za-z0-9_.:-]{1,512}$")]] | None
     ) = Field(default=None, min_length=1, max_length=2048)
@@ -59,6 +62,7 @@ class WorkflowRequest(BaseModel):
             "community_fixes_of",
             "community_fix_id",
             "scap_fixes_of",
+            "scap_selection",
             "scap_rule_ids",
         ):
             if data[key] is None:
@@ -93,6 +97,8 @@ class WorkflowStore:
                 temporary = Path(f.name)
                 json.dump(record, f, ensure_ascii=True)
                 f.flush()
+                if os.fstat(f.fileno()).st_size > MAX_RECORD_BYTES:
+                    raise ValueError("Compliance record exceeds processing limit")
                 os.fsync(f.fileno())
             temporary.replace(destination)
         finally:
@@ -101,8 +107,8 @@ class WorkflowStore:
 
     def load(self, run_id: str) -> dict[str, Any]:
         with self.path(run_id).open("rb") as f:
-            raw = f.read(2 * 1024 * 1024 + 1)
-        if len(raw) > 2 * 1024 * 1024:
+            raw = f.read(MAX_RECORD_BYTES + 1)
+        if len(raw) > MAX_RECORD_BYTES:
             raise ValueError("Compliance record exceeds processing limit")
         record = json.loads(raw)
         if not isinstance(record, dict) or record.get("id") != run_id:

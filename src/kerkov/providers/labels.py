@@ -47,4 +47,6 @@ def provider_label(name: str, base_url: Optional[str] = None) -> str:
 
 
 def active_provider_label(provider: "BaseLLMProvider") -> str:
-    return provider_label(provider_name(provider), getattr(provider, "base_url", None))
+    label = provider_label(provider_name(provider), getattr(provider, "base_url", None))
+    plan = getattr(provider, "plan_label", None)
+    return f"{label} ({plan})" if isinstance(plan, str) else label

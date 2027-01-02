@@ -29,6 +29,7 @@ from kerkov.core.cancellable_task import (
 )
 from kerkov.core.commands import Intent, parse
 from kerkov.core.compliance.profile_sources import ProfileSource
+from kerkov.core.compliance.recommendation import NoMatchingProfile
 from kerkov.core.config_manager import ConfigManager, get_config
 from kerkov.core.conversation_engine import ConversationEngine
 from kerkov.core.credentials import get_credential_manager
@@ -83,6 +84,7 @@ from kerkov.core.session.verbosity_prompts import (
 )
 from kerkov.core.update_check import start_update_check
 from kerkov.core.workflows.compliance import ComplianceRun
+from kerkov.core.workflows.compliance_plan import is_community_plan, run_community_plan
 from kerkov.core.workflows.registry import COMPLIANCE_WORKFLOW, mode_mismatch_notice
 from kerkov.models.basic_models import Message, ToolCall
 from kerkov.providers.base_provider import (
@@ -92,9 +94,9 @@ from kerkov.providers.base_provider import (
     ProviderAPIError,
     describe_provider_failure,
 )
+from kerkov.providers.codex.auth import CodexSignInError
 from kerkov.providers.daybreak_command import run_daybreak_command
 from kerkov.providers.effort_command import run_effort_command
-from kerkov.providers.labels import active_provider_label
 from kerkov.tools import tool_groups as groups
 from kerkov.tools.base_tool import BaseTool, ToolResult
 from kerkov.tools.compliance_profile_tool import ComplianceProfileTool
@@ -113,9 +115,7 @@ from kerkov.web.runtime.compliance import (
     DockerRecheck,
     build_run,
     compliance_readiness,
-    is_community_plan,
     recommend_for_host,
-    run_community_plan,
 )
 from kerkov.web.runtime.elicitation import WebElicitor
 from kerkov.web.runtime.engagements import WebEngagements
@@ -134,7 +134,7 @@ from kerkov.web.runtime.mcp import (
 )
 from kerkov.web.runtime.output import WebOutputSink
 from kerkov.web.runtime.projects import ProjectPreparationRequest
-from kerkov.web.runtime.providers import WebProviders, provider_endpoint
+from kerkov.web.runtime.providers import WebProviders, active_details
 from kerkov.web.runtime.scripts import WebScripts
 from kerkov.web.runtime.skills import run_skill_command
 from kerkov.web.runtime.workflows import run_workflow_command
@@ -462,6 +462,7 @@ class WebKerkovSession:
             except InterruptedByUser:
                 self._report_stop(self.bus, interrupt)
             except (
+                CodexSignInError,
                 ContextOverflowError,
                 IncompleteStreamError,
                 ProviderAPIError,
@@ -722,7 +723,9 @@ class WebKerkovSession:
                         return
                     if is_community_plan(run):
                         preparing_workflow = False
-                        await run_community_plan(self, run, active_interrupt)
+                        await run_community_plan(
+                            run, self.engine, self.tools, active_interrupt
+                        )
                         return
                     message = run.plan_message()
                     overlay = [COMPLIANCE_WORKFLOW.overlay]
@@ -738,6 +741,7 @@ class WebKerkovSession:
             except InterruptedByUser:
                 self._report_stop(event_bus, active_interrupt)
             except (
+                CodexSignInError,
                 ContextOverflowError,
                 IncompleteStreamError,
                 ProviderAPIError,
@@ -779,7 +783,10 @@ class WebKerkovSession:
                 else:
                     logger.exception(f"Web message failed: {exc}")
                     detail = "The request failed. Check the server logs for details."
-                event_bus.emit("error", {"detail": detail})
+                error = {"detail": detail}
+                if isinstance(exc, NoMatchingProfile):
+                    error["code"] = "no_matching_profile"
+                event_bus.emit("error", error)
             finally:
                 if run is not None:
                     try:
@@ -1457,7 +1464,7 @@ class WebKerkovSession:
             self.engagement_store, self.mode_manager.get_mode(mode_type)
         )
         new_mode = self.mode_manager.switch_mode(mode_type)
-        self.approval_strategy.clear_session_rules()
+        self.approval_strategy.clear_session_rules(keep_workspace=True)
         sync_mode_prompt(
             self.conversation_history,
             new_mode,
@@ -1609,8 +1616,7 @@ class WebKerkovSession:
                 "provider": (
                     {
                         **provider.get_model_info(),
-                        "label": active_provider_label(provider),
-                        "endpoint": provider_endpoint(provider),
+                        **active_details(provider),
                     }
                     if provider
                     else None

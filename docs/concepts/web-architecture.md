@@ -88,6 +88,13 @@ Browser events use this envelope:
 }
 ```
 
+The console sends events up to 1 MiB as a single WebSocket message. Larger
+events, including assessment histories and report exports, arrive as consecutive
+`transport.chunk` envelopes. Each payload has a shared `id`, a zero-based
+`index`, a total `count` and a slice of the JSON string in `data`. The browser
+joins the slices on that socket before dispatching the original event. An
+interrupted sequence is discarded. Incoming requests and their limits are unchanged.
+
 Initial event families:
 
 - `session.ready`, `session.cleared`
@@ -98,7 +105,11 @@ Initial event families:
 - `status.start`, `status.end`
 - `assistant.message`
 - `assistant.stream.start`, `assistant.stream.delta`, `assistant.stream.end`
-- `tool.start`, `tool.pending_approval`, `tool.result`
+- `tool.start` carries `display`: the call's `label`, the `kind` a group counts it
+  as with `singular` and `plural` wording, a hashed `item` when distinct files are
+  counted, and `folds`
+- `tool.result` adds `note` (such as `exit 1`), `nonzero_exit`, `error_line` and,
+  when measured, `elapsed_seconds`, which excludes the wait for approval
 - `agent.updated`, `agents.reset`
 - `agent.output`, `agent.message_sent`, `agent.stopped`, `agent.control_error`
 - `inventory.snapshot`, `inventory.saved`, `inventory.evidence`, `inventory.profile`, `inventory.profile_evidence`, `inventory.error`
@@ -199,10 +210,20 @@ swaps it in when the message completes. Resumed history rows for assistant
 messages carry the same field, and its length counts toward the history page
 budget; a row whose rendering would not fit even an empty page is sent as
 plain text instead, so pagination always advances. Resumed tool rows carry
-`status` (`succeeded`, `failed`, `not_completed`, or `unknown` for resume's
-missing-result notice) and, when the calling assistant turn names it,
-`tool_name`; the browser renders them as saved activity groups that live
-activity trimming skips. Model text is partly
+`status` (`succeeded`, `failed`, `denied`, `denied_by_rule`, `interrupted`,
+`skipped`, or `unknown` for resume's missing-result notice), `tool_name` when it is
+known, and the `display`, `note`, `nonzero_exit` and `error_line` fields of live
+calls. When the calling assistant turn was saved, they also carry `params` as JSON
+text, cut at 4,000 characters with `params_truncated` set. These fields count
+toward the page budget. Run times are not saved, so resumed rows omit them.
+
+`activity.js` keeps one row per call. It creates the row on `tool.start` and settles it
+on the result, a denial, an engine log line for an interrupted or unknown tool,
+`turn.end` or a lost connection. Consecutive successful calls fold into one group;
+`core/tool_call_display.py` owns the wording and which tools fold, so the browser
+only counts. Trimming removes the oldest live calls past 200 and shows how many
+are hidden. It skips saved rows, which belong to the restored transcript. Model
+text is partly
 attacker-influenced through prompt injection, and the page also hosts the
 approval tray, so the renderer escapes raw HTML, links only URLs that pass
 `markdown-it`'s scheme check (no `javascript:`, `vbscript:`, `file:` or
@@ -240,7 +261,9 @@ mid-turn as `user.message.delivered`. See
 `ConsoleConsumer._start_next_turn` is the only place that starts a turn the
 browser did not ask for. It takes a queued message before it claims agent
 reports, and a turn on a message delivers the reports too, so the two cannot
-start a turn each. A queued turn waits for the session lock instead of being
+start a turn each. As soon as the socket disconnects, the consumer discards
+the queue and stops starting turns, including for agents that finish during
+cleanup. A queued turn waits for the session lock instead of being
 refused, because its message has already left the queue. Stop and failed turns
 hold the queue. `_retire_engagement()` drops every entry unless the caller names
 the ones to drop: a direct `/clear` names those queued before it, and a queued
@@ -306,7 +329,7 @@ membership and connectivity, and resolves context limits before committing the
 selection. Switching holds the session lock and is refused during parent turns
 or active agents. It preserves the engagement, inventory, and usage; oversized
 history is summarized with the old provider before a smaller model is installed.
-Codex candidates share the session's token manager, with serialized token
+Codex candidates share the session's token manager for that sign-in, with serialized token
 refresh, so catalog requests do not leave the active provider with stale auth.
 Provider requests run in bounded background tasks so catalogs and validation
 cannot block approval responses. Blocking provider work uses a separate pool
@@ -354,6 +377,18 @@ CLI and web share URL validation, PKCE, exchange and installation. Managers for
 the same normalized state-file path share a refresh/install lock and reload saved
 authentication before use, so another tab cannot restore an old account or reuse
 a rotated refresh token. A manager for another path is never reused.
+
+With `sign_in: "plan"`, `provider.login` runs `ChatGPTPlanLoginFlow` instead,
+through the same listener, lock and events. The two sign-ins keep separate state
+files and token managers, and a session never gives one's manager to the other.
+A sign-out in another session holds here too: the removed sign-in cannot be chosen
+or renewed, and a login that finished before the sign-out is not saved after it.
+A completed login selects its sign-in as `codex_sign_in`, for this session and in
+the user settings; `provider.configure` with `sign_in` selects one that is already
+signed in. Saving Codex as the default is refused while new sessions would start
+with the other sign-in. The `label` of a Codex default names the sign-in new
+sessions start with, which can differ from this session's. A plan provider reports its API URL as `endpoint` and sets
+`chatgpt_plan`, so the picker can tell the two apart.
 
 Callback binding defaults to loopback. An explicit `0.0.0.0` bind supports the
 Compose container's callback port, published on host `127.0.0.1:1455`; arbitrary

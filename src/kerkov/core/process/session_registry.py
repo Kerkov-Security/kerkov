@@ -48,6 +48,8 @@ class ProcessSession:
     pending_stdout_chars: int = 0
     pending_stderr_chars: int = 0
     total_output_chars: int = 0
+    read_output_chars: int = 0  # total_output_chars at the last drain
+    last_output_at: float = 0.0  # time.monotonic()
     aggregated: str = ""
     tail: str = ""
     truncated: bool = False
@@ -210,6 +212,7 @@ class SessionRegistry:
                     )
 
             session.total_output_chars += len(chunk)
+            session.last_output_at = time.monotonic()
 
             # Update aggregated (keep tail at max_output_chars)
             new_aggregated = _trim_with_cap(
@@ -229,7 +232,27 @@ class SessionRegistry:
             session.pending_stderr.clear()
             session.pending_stdout_chars = 0
             session.pending_stderr_chars = 0
+            session.read_output_chars = session.total_output_chars
             return stdout, stderr
+
+    def output_settled(
+        self, session: ProcessSession, since_chars: int, quiet_seconds: float
+    ) -> bool:
+        """Whether output past `since_chars` went quiet at what looks like a prompt.
+
+        A terminal echoes a command at once, so quiet alone would report one
+        that is still running. Such a command leaves the cursor on an empty
+        line below the echo; a prompt leaves it after text. A session without
+        an emulated screen has no cursor to check and never settles.
+        """
+        if session.screen is None:
+            return False
+        with self._lock:
+            quiet = (
+                session.total_output_chars > since_chars
+                and time.monotonic() - session.last_output_at >= quiet_seconds
+            )
+        return quiet and session.screen.cursor_follows_text()
 
     def drain_display(self, session: ProcessSession) -> str:
         """Drain pending output and return it as readable text."""

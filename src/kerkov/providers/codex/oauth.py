@@ -8,6 +8,7 @@ import threading
 import time
 import urllib.parse
 import webbrowser
+from abc import ABC, abstractmethod
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Callable, Dict, Optional, Tuple
@@ -23,40 +24,111 @@ from kerkov.providers.codex.auth import (
     DEFAULT_CODEX_SCOPE,
     DEFAULT_CODEX_TOKEN_URL,
     CodexAuthConfig,
+    CodexSignInError,
     CodexTokenManager,
+    _state_lock,
+    codex_auth_state_is_configured,
     extract_account_id_from_jwt,
     normalize_codex_state_path,
     validate_codex_login,
 )
 
 
-class CodexLoginFlow:
-    """Share PKCE, callback validation and credential installation across front ends."""
+class OAuthLoginFlow(ABC):
+    """One PKCE sign-in with a loopback callback, shared by every front end."""
+
+    state_path: Path
+    authorize_url: str
+    bind_host: str
+    _redirect: urllib.parse.SplitResult
+    _state: str
+
+    def wait_for_callback(
+        self,
+        timeout_seconds: int = 300,
+        *,
+        cancelled: Optional[threading.Event] = None,
+        on_ready: Optional[Callable[[], None]] = None,
+    ) -> Dict[str, Optional[str]]:
+        assert self._redirect.port is not None  # Checked by `_loopback_redirect`.
+        return _wait_for_callback(
+            host=self.bind_host,
+            port=self._redirect.port,
+            callback_path=self._redirect.path,
+            expected_state=self._state,
+            timeout_seconds=timeout_seconds,
+            cancelled=cancelled,
+            on_ready=on_ready,
+        )
+
+    @staticmethod
+    @abstractmethod
+    def configured_state_path(config: ConfigManager) -> Path:
+        """Where `config` saves this kind of sign-in."""
+
+    @abstractmethod
+    def manual_code(self, raw: str) -> str:
+        """The authorization code in a pasted callback, or a displayable ValueError."""
+
+    @abstractmethod
+    def exchange(self, code: str) -> Dict[str, str]:
+        """Trade the code for validated credentials without saving any tokens."""
+
+    @abstractmethod
+    def install(
+        self,
+        updates: Dict[str, str],
+        existing: Optional[CodexTokenManager] = None,
+    ) -> CodexTokenManager:
+        """Save the credentials, updating `existing` when it owns the same state."""
+
+
+def _loopback_redirect(config: ConfigManager) -> urllib.parse.SplitResult:
+    try:
+        redirect = urllib.parse.urlsplit(
+            config.codex_oauth_redirect_uri or DEFAULT_CODEX_REDIRECT_URI
+        )
+        valid = (
+            redirect.scheme == "http"
+            and redirect.hostname in {"localhost", "127.0.0.1"}
+            and redirect.port is not None
+            and redirect.port > 0
+            and bool(redirect.path)
+            and redirect.username is None
+            and redirect.password is None
+            and not redirect.query
+            and not redirect.fragment
+        )
+    except ValueError:
+        valid = False
+    if not valid:
+        raise ValueError(
+            "Codex sign-in requires a local HTTP callback URL with a port and path."
+        )
+    return redirect
+
+
+def _callback_bind_host(config: ConfigManager, default: str) -> str:
+    bind_host = config.codex_oauth_callback_bind_host or default
+    if bind_host != "localhost":
+        try:
+            address = ipaddress.IPv4Address(bind_host)
+        except ipaddress.AddressValueError as exc:
+            raise ValueError(
+                "Codex callback bind host must be loopback or 0.0.0.0."
+            ) from exc
+        if not address.is_loopback and not address.is_unspecified:
+            raise ValueError("Codex callback bind host must be loopback or 0.0.0.0.")
+    return bind_host
+
+
+class CodexLoginFlow(OAuthLoginFlow):
+    """The browser sign-in, which uses the Codex CLI's client."""
 
     def __init__(self, config: ConfigManager) -> None:
         self.config = config.model_copy(update={"codex_oauth_refresh_token": None})
-        self.state_path = normalize_codex_state_path(Path(config.codex_state_path))
-        try:
-            redirect = urllib.parse.urlsplit(
-                config.codex_oauth_redirect_uri or DEFAULT_CODEX_REDIRECT_URI
-            )
-            valid_redirect = (
-                redirect.scheme == "http"
-                and redirect.hostname in {"localhost", "127.0.0.1"}
-                and redirect.port is not None
-                and redirect.port > 0
-                and bool(redirect.path)
-                and redirect.username is None
-                and redirect.password is None
-                and not redirect.query
-                and not redirect.fragment
-            )
-        except ValueError:
-            valid_redirect = False
-        if not valid_redirect:
-            raise ValueError(
-                "Codex sign-in requires a local HTTP callback URL with a port and path."
-            )
+        self.state_path = self.configured_state_path(config)
+        redirect = _loopback_redirect(config)
         authorize_url = config.codex_oauth_authorize_url or DEFAULT_CODEX_AUTHORIZE_URL
         authorize = urllib.parse.urlsplit(authorize_url)
         if (
@@ -66,22 +138,12 @@ class CodexLoginFlow:
             or authorize.password
         ):
             raise ValueError("Codex sign-in requires an HTTPS authorization URL.")
-        self.bind_host = config.codex_oauth_callback_bind_host or redirect.hostname
-        if self.bind_host != "localhost":
-            try:
-                address = ipaddress.IPv4Address(self.bind_host)
-            except ipaddress.AddressValueError as exc:
-                raise ValueError(
-                    "Codex callback bind host must be loopback or 0.0.0.0."
-                ) from exc
-            if not address.is_loopback and not address.is_unspecified:
-                raise ValueError(
-                    "Codex callback bind host must be loopback or 0.0.0.0."
-                )
+        self.bind_host = _callback_bind_host(config, redirect.hostname or "localhost")
         self.config = self.config.model_copy(
             update={"codex_oauth_redirect_uri": redirect.geturl()}
         )
         self._redirect = redirect
+        self._was_signed_in = False
         self._verifier = _generate_code_verifier()
         self._state = secrets.token_urlsafe(24)
         self.authorize_url = _build_authorize_url(
@@ -93,22 +155,9 @@ class CodexLoginFlow:
             _generate_code_challenge(self._verifier),
         )
 
-    def wait_for_callback(
-        self,
-        timeout_seconds: int = 300,
-        *,
-        cancelled: Optional[threading.Event] = None,
-        on_ready: Optional[Callable[[], None]] = None,
-    ) -> Dict[str, Optional[str]]:
-        return _wait_for_callback(
-            host=self.bind_host,
-            port=self._redirect.port,
-            callback_path=self._redirect.path,
-            expected_state=self._state,
-            timeout_seconds=timeout_seconds,
-            cancelled=cancelled,
-            on_ready=on_ready,
-        )
+    @staticmethod
+    def configured_state_path(config: ConfigManager) -> Path:
+        return normalize_codex_state_path(Path(config.codex_state_path))
 
     def manual_code(self, raw: str) -> str:
         code, state = _parse_manual_code_or_url(raw)
@@ -118,7 +167,14 @@ class CodexLoginFlow:
             raise ValueError("Pasted callback state did not match expected state.")
         return code
 
+    def _is_signed_in(self) -> bool:
+        try:
+            return codex_auth_state_is_configured(self.state_path)
+        except UnicodeDecodeError:
+            return False
+
     def exchange(self, code: str) -> Dict[str, str]:
+        self._was_signed_in = self._is_signed_in()
         return validate_codex_login(
             exchange_codex_oauth_code(self.config, code, self._verifier)
         )
@@ -141,7 +197,13 @@ class CodexLoginFlow:
                 )
             )
         )
-        manager.install_login(updates)
+        with _state_lock(self.state_path):
+            if self._was_signed_in and not self._is_signed_in():
+                raise CodexSignInError(
+                    "Codex was signed out while this sign-in was finishing. Sign in "
+                    "again to use it."
+                )
+            manager.install_login(updates)
         return manager
 
 
@@ -154,6 +216,19 @@ def run_codex_oauth_browser_login(
     except ValueError as exc:
         return False, str(exc)
     print("\nOpening browser for Codex OAuth login...")
+    try:
+        complete_browser_login(flow, timeout_seconds)
+    except ValueError as exc:
+        return False, str(exc)
+    return True, f"Codex OAuth login complete. Tokens saved to {flow.state_path}."
+
+
+def complete_browser_login(
+    flow: OAuthLoginFlow,
+    timeout_seconds: int = 300,
+    paste_prompt: str = "paste full redirected URL (or just the code):",
+) -> None:
+    """Run a terminal sign-in to the end, raising ValueError with what went wrong."""
     print(f"If the browser does not open, visit:\n{flow.authorize_url}\n")
     webbrowser.open(flow.authorize_url, new=2)
     callback = flow.wait_for_callback(timeout_seconds)
@@ -161,22 +236,15 @@ def run_codex_oauth_browser_login(
     if error == "bind_failed":
         print("Could not bind local callback server. Switching to manual paste mode.")
     elif error and error not in {"timeout_waiting_for_callback", "missing_code"}:
-        return False, f"OAuth callback failed: {error}"
+        raise ValueError(f"OAuth callback failed: {error}")
     code = callback["code"]
     if not code:
-        print(
-            "If browser callback did not auto-complete, paste full redirected URL "
-            "(or just the code):"
-        )
-        try:
-            code = flow.manual_code(input("> ").strip())
-        except ValueError as exc:
-            return False, str(exc)
+        print(f"If browser callback did not auto-complete, {paste_prompt}")
+        code = flow.manual_code(input("> ").strip())
     try:
         flow.install(flow.exchange(code))
     except Exception as exc:
-        return False, f"Token exchange failed: {exc}"
-    return True, f"Codex OAuth login complete. Tokens saved to {flow.state_path}."
+        raise ValueError(f"Token exchange failed: {exc}") from exc
 
 
 def exchange_codex_oauth_code(
@@ -269,8 +337,14 @@ def _wait_for_callback(
     on_ready: Optional[Callable[[], None]] = None,
 ) -> Dict[str, Optional[str]]:
     # `iss` is the RFC 9207 authorization-response issuer, which a caller that
-    # validates it (the MCP login) needs; Codex's own flow ignores it.
-    result: Dict[str, Optional[str]] = {"code": None, "error": None, "iss": None}
+    # validates it (the MCP login) needs, and `client_id` the one a ChatGPT plan
+    # registration issues; the browser sign-in ignores both.
+    result: Dict[str, Optional[str]] = {
+        "code": None,
+        "error": None,
+        "iss": None,
+        "client_id": None,
+    }
 
     class OAuthCallbackHandler(BaseHTTPRequestHandler):
         def setup(self):
@@ -301,6 +375,7 @@ def _wait_for_callback(
                 return
 
             result["iss"] = params.get("iss", [""])[0] or None
+            result["client_id"] = params.get("client_id", [""])[0] or None
             result["code"] = params.get("code", [""])[0] or None
             if not result["code"]:
                 result["error"] = "missing_code"

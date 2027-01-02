@@ -37,7 +37,8 @@ from prompt_toolkit.validation import ValidationError
 from rich.console import Console
 
 from kerkov.cli.choice_styles import CHOICE_INPUT_STYLE
-from kerkov.core.cancellable_task import InterruptHandle
+from kerkov.cli.filtered_choice import filtered_choice
+from kerkov.core.cancellable_task import InterruptedByUser, InterruptHandle
 
 CTRL_C_EXIT_WINDOW_SECONDS = 3.0
 CTRL_C_EXIT_SENTINEL = "\0KERKOV_CTRL_C_EXIT\0"
@@ -187,12 +188,18 @@ class InputManager(InterruptHandle):
             yield
 
     async def get_line(
-        self, prompt: str = "", *, transient: bool = False, wakeable: bool = False
+        self,
+        prompt: str = "",
+        *,
+        transient: bool = False,
+        wakeable: bool = False,
+        skip_on_escape: bool = False,
     ) -> str:
         """Read a line; transient input is erased and excluded from history.
 
         `wakeable` marks this as the main chat prompt — the only prompt a
         finished agent report is allowed to end with `WAKE_SENTINEL`.
+        `skip_on_escape` discards an optional answer without stopping the turn.
         """
         session = self._transient_session if transient else self._session
         while True:
@@ -204,6 +211,11 @@ class InputManager(InterruptHandle):
                 pending, self._pending_prompt_text = self._pending_prompt_text, ""
                 self._apply_status_strip(session)
             self._wakeable_prompt_active = wakeable and not transient
+            bindings = session.key_bindings
+            if skip_on_escape:
+                session.key_bindings = merge_key_bindings(
+                    [bindings or self._key_bindings, self._skip_bindings()]
+                )
             try:
                 with self._prompting():
                     result: str = await session.prompt_async(
@@ -211,6 +223,8 @@ class InputManager(InterruptHandle):
                         default=pending,
                     )
             finally:
+                if skip_on_escape:
+                    session.key_bindings = bindings
                 self._wakeable_prompt_active = False
             if result != TAKEOVER_SENTINEL:
                 break
@@ -256,8 +270,10 @@ class InputManager(InterruptHandle):
         options: list[tuple[str, AnyFormattedText]],
         *,
         default: Optional[str] = None,
+        filter_hint: Optional[str] = None,
+        initial_count: Optional[int] = None,
     ) -> Optional[str]:
-        """Select one option with arrow keys, Enter, mouse input, or Escape."""
+        """Select an option, optionally filtering the list as the operator types."""
 
         cancel_bindings = KeyBindings()
 
@@ -265,26 +281,28 @@ class InputManager(InterruptHandle):
         def _cancel(event) -> None:
             event.app.exit(result=None, style="class:aborting")
 
-        selector = ChoiceInput(
-            message=message,
-            options=options,
-            default=default,
-            mouse_support=True,
-            style=CHOICE_INPUT_STYLE,
-            symbol="›",
-            bottom_toolbar="↑/↓ move · Enter select · Esc cancel",
-            show_frame=True,
-            key_bindings=cancel_bindings,
-        )
         async with self.picker_ownership():
             try:
                 with self._prompting():
-                    result = await selector.prompt_async()
+                    if filter_hint:
+                        return await filtered_choice(
+                            message, options, default, filter_hint, initial_count
+                        )
+                    return await ChoiceInput(
+                        message=message,
+                        options=options,
+                        default=default,
+                        mouse_support=True,
+                        style=CHOICE_INPUT_STYLE,
+                        symbol="›",
+                        bottom_toolbar="↑/↓ move · Enter select · Esc cancel",
+                        show_frame=True,
+                        key_bindings=cancel_bindings,
+                    ).prompt_async()
             except (KeyboardInterrupt, EOFError):
                 return None
             finally:
                 self.reset_ctrl_c_exit_state()
-        return result
 
     @contextlib.asynccontextmanager
     async def picker_ownership(self) -> AsyncIterator[None]:
@@ -448,16 +466,21 @@ class InputManager(InterruptHandle):
         return self._takeover_active
 
     @contextlib.asynccontextmanager
-    async def takeover(self) -> AsyncIterator[None]:
+    async def takeover(self, *, interruptible: bool = False) -> AsyncIterator[None]:
         """Claim stdin for a prompt that outranks the chat prompt."""
         async with self._terminal_lock:
             self._takeover_active = True
             self._terminal_free.clear()
             self._suspend_watching_for_interrupt()
+            bindings = self._transient_session.key_bindings
             try:
                 await self._yield_chat_prompt()
+                if interruptible and self._watch_requested:
+                    # Keep workflow cancellation on the sole reader of stdin.
+                    self._transient_session.key_bindings = self._interrupt_bindings()
                 yield
             finally:
+                self._transient_session.key_bindings = bindings
                 self._takeover_active = False
                 self._release_terminal()
                 if self._watch_requested:
@@ -658,6 +681,27 @@ class InputManager(InterruptHandle):
         finally:
             if manage_termios and old_settings is not None:
                 termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+
+    @staticmethod
+    def _skip_bindings() -> KeyBindings:
+        kb = KeyBindings()
+
+        @kb.add("escape")
+        def _(event) -> None:
+            event.app.exit(result="")
+
+        return kb
+
+    def _interrupt_bindings(self) -> KeyBindings:
+        kb = KeyBindings()
+
+        @kb.add("escape")
+        @kb.add("c-c")
+        def _(event) -> None:
+            self._request_interrupt()
+            event.app.exit(exception=InterruptedByUser())
+
+        return kb
 
     def _build_key_bindings(self) -> KeyBindings:
         """Register custom key bindings."""

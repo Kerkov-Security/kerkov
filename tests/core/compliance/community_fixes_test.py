@@ -1,6 +1,7 @@
 """Community fix imports verify provenance and keep review local."""
 
 import asyncio
+import hashlib
 import io
 import json
 import tarfile
@@ -60,6 +61,39 @@ def store() -> Iterator[CommunityFixStore]:
         yield CommunityFixStore(Path(directory))
 
 
+@pytest.mark.parametrize(
+    "fix_id,family,playbook",
+    [
+        ("cis-server-l1-rhel9", "CIS", "rhel9-playbook-cis_server_l1.yml"),
+        ("cis-server-l1-rhel10", "CIS", "rhel10-playbook-cis_server_l1.yml"),
+        ("stig-rhel9", "DISA STIG", "rhel9-playbook-stig.yml"),
+        ("stig-rhel10", "DISA STIG", "rhel10-playbook-stig.yml"),
+        (
+            "cis-level1-server-ubuntu2404",
+            "CIS",
+            "ubuntu2404-playbook-cis_level1_server.yml",
+        ),
+        ("stig-ubuntu2404", "DISA STIG", "ubuntu2404-playbook-stig.yml"),
+        ("pci-dss-rhel10", "PCI DSS", "rhel10-playbook-pci-dss.yml"),
+    ],
+)
+def test_catalog_review_uses_matching_profile_playbook(store, fix_id, family, playbook):
+    source = next(item for item in community_fix_catalog() if item["id"] == fix_id)
+    assert source["profile_id"] == f"{fix_id}-ssg-latest"
+    assert source["version"] == "latest" and source["revision"] == ""
+    assert source["family"] == family
+    assert source["publisher"] == "ComplianceAsCode"
+    with patch(
+        "kerkov.core.compliance.community_fixes.prepare_scap_playbook"
+    ) as prepare:
+        asyncio.run(store.import_fix(fix_id))
+    _, preset = prepare.await_args.args
+    assert preset.playbook == playbook
+    assert preset.id == source["profile_id"]
+    with pytest.raises(ValueError, match="matching"):
+        store.resolve_role(fix_id, "")
+
+
 def test_import_one_devsec_role_exposes_all_pinned_roles_and_checks_bundle(store):
     archive = _create_mock_devsec_archive()
     source = next(
@@ -110,6 +144,15 @@ def test_rhel9_stig_requires_review_of_the_check_mode_update(store):
     }
     with pytest.raises(ValueError, match="metadata changed"):
         verify_community_fix(destination, previous)
+    wrapper = destination / "remediation.yml"
+    wrapper.write_bytes(b"[]")
+    with pytest.raises(ValueError, match="bundle changed"):
+        verify_community_fix(destination, role)
+    role["wrapper_sha256"] = hashlib.sha256(wrapper.read_bytes()).hexdigest()
+    verify_community_fix(destination, role)
+    wrapper.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="wrapper changed"):
+        verify_community_fix(destination, role)
 
 
 def test_only_rhel9_stig_activates_the_existing_ssh_service_at_runtime(store):
@@ -117,10 +160,14 @@ def test_only_rhel9_stig_activates_the_existing_ssh_service_at_runtime(store):
         _import_role(store, fix_id)
         reviewed = store.review(fix_id)
         play = json.loads(reviewed["preview"])[0]
+        assert ("RHEL-09-213105" in reviewed["note"]) is (fix_id == "rhel9-stig")
         if fix_id != "rhel9-stig":
             assert "module_defaults" not in play
             continue
         assert "firewall zone" in reviewed["note"]
+        assert (
+            "PrivateUsers=yes" in reviewed["note"] and "irqbalance" in reviewed["note"]
+        )
         defaults = play["module_defaults"]
         assert set(defaults) == {"ansible.posix.firewalld"}
         options = defaults["ansible.posix.firewalld"]

@@ -474,7 +474,7 @@ def test_gemini_only_retries_before_the_first_delta(partial) -> None:
         raise _client_error("Thinking level is not supported for this model.")
 
     async def success():
-        yield _gemini_reply()
+        yield _gemini_reply(types.FinishReason.STOP)
 
     provider = _create_mock_gemini("gemini-3.8-flash")
     stream = AsyncMock(side_effect=[refused(), success()])

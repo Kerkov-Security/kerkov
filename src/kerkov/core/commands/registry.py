@@ -258,15 +258,17 @@ COMMAND_SPECS: List[CommandSpec] = [
         help=HelpEntry(
             category="Providers & Models",
             summary="Choose an LLM provider or switch directly by name.",
-            syntax=["/provider", "/provider <name>"],
+            syntax=["/provider", "/provider <name>", "/provider codex plan|browser"],
             details=(
                 "With no name, opens an interactive provider picker and highlights "
                 "the active provider. `/providers` is a compatibility alias. "
                 "Providers: anthropic (alias claude), gemini (aliases google, "
                 "google-gemini), nvidia, openrouter, deepseek, ollama, codex (alias "
                 "openai-codex), custom (alias openai-compatible). Selecting Codex "
-                "starts browser sign-in when needed; custom asks for the URL, key "
-                "and model of any OpenAI-compatible endpoint."
+                "starts browser sign-in when needed; `codex plan` uses OpenAI's "
+                "ChatGPT plan sign-in and `codex browser` returns to the default "
+                "one. custom asks for the URL, key and model of any "
+                "OpenAI-compatible endpoint."
             ),
             examples=[
                 "/provider",
@@ -586,16 +588,28 @@ COMMAND_SPECS: List[CommandSpec] = [
         intent=Intent.ASSESS,
         help=HelpEntry(
             category="Workflows",
-            summary="Start a guided compliance assessment or restart a saved one.",
-            syntax=["/assess", "/assess restart [run-id]"],
+            summary="Scan a host, review its checks or choose automatic fixes.",
+            syntax=[
+                "/assess",
+                "/assess fix [host]",
+                "/assess review [host]",
+                "/assess restart",
+            ],
             details=(
-                "Choose a recorded host, a profile and SSH settings. "
-                "Use /assess restart to pick a saved assessment in this engagement "
-                "or supply its ID (a unique prefix of at least 6 characters works). "
-                "A restart checks the original settings and asks for approvals "
-                "as usual. It never applies fixes. Requires an interactive terminal."
+                "Choose a recorded host, profile and SSH settings. In the CLI or "
+                "TUI, use /assess fix to pick a host and benchmark for automatic "
+                "fixes. Use /assess review to inspect checks without changing the "
+                "host. Include the SSH port to narrow the list. In the browser, "
+                "these commands open saved results for review. /assess restart repeats a "
+                "saved assessment under normal approvals and never applies fixes."
             ),
-            examples=["/assess", "/assess restart", "/assess restart 3f9c2a"],
+            examples=[
+                "/assess",
+                "/assess fix",
+                "/assess fix 192.0.2.1:2222",
+                "/assess review",
+                "/assess restart",
+            ],
             related=["/asset", "/workflow", "/resume"],
         ),
     ),
@@ -609,11 +623,13 @@ COMMAND_SPECS: List[CommandSpec] = [
                 "/workflow",
                 "/workflow list",
                 "/workflow compliance runs",
-                "/workflow compliance show <run-id>",
-                "/workflow compliance assess|preview",
-                "/workflow compliance apply <run-id>",
-                "/workflow compliance reassess <run-id>",
-                "/workflow compliance restart [run-id]",
+                "/workflow compliance show [host:port]",
+                "/workflow compliance assess",
+                "/workflow compliance fix [host]",
+                "/workflow compliance preview [host:port]",
+                "/workflow compliance apply [host:port]",
+                "/workflow compliance reassess [host:port]",
+                "/workflow compliance restart",
                 "/workflow ctf [start|stop]",
             ],
             details=(
@@ -622,23 +638,24 @@ COMMAND_SPECS: List[CommandSpec] = [
                 "different mode only warns. `assess` and `preview` prompt for a "
                 "recorded asset, a baseline and SSH settings (prefilled from "
                 "recorded SSH "
-                "access). `apply` re-issues a completed preview's exact plan, and "
-                "`reassess` repeats a run's assessment with its original "
-                "settings. `restart` offers the /assess restart picker for saved "
-                "assessments when no ID is given. Tool calls outside the plan are refused and the rest "
-                "go through normal approvals; Esc or Ctrl-C stops a run. Runs "
-                "are saved in the engagement workspace and are shared with the "
-                "web console. A run ID may be shortened to any unique prefix of "
-                "at least 6 characters. Runs need the interactive CLI, not "
-                "--message. `ctf start` sets the capture-the-flag objective for "
+                "access). Use `preview host:port` to select individual fixes or "
+                "preview the whole role for a saved assessment. `fix` offers the "
+                "same host and profile picker as /assess fix and runs preview, "
+                "apply and verification. Whole roles need a separate scope choice. "
+                "`apply` lets you review and apply a saved preview. `reassess` "
+                "and `restart` reuse saved settings without applying changes. "
+                "Use `show` to inspect a result. Esc cancels the picker. These "
+                "actions require an interactive session and keep tool approvals. "
+                "Runs are shared with the web console. `ctf start` sets the capture-the-flag objective for "
                 "the whole engagement (every later turn carries it) until "
                 "`ctf stop`, /clear or leaving Red; bare `ctf` shows whether it is "
                 "active."
             ),
             examples=[
                 "/workflow",
+                "/workflow compliance fix",
                 "/workflow compliance preview",
-                "/workflow compliance apply 3f9c2a",
+                "/workflow compliance apply 192.0.2.1:2222",
                 "/workflow compliance runs",
                 "/workflow ctf start",
             ],
@@ -821,7 +838,8 @@ COMMAND_SPECS: List[CommandSpec] = [
                 "confirmation, removes the selected value from session memory and "
                 "persistent storage. If its provider is active, Kerkov disconnects "
                 "it. This removes the local credential but does not revoke the key "
-                "at the provider."
+                "at the provider, except that signing out of a ChatGPT plan "
+                "(`/logout codex plan`) also revokes that sign-in at OpenAI."
             ),
             examples=["/logout", "/logout gemini", "/logout codex"],
             related=["/auth", "/provider"],

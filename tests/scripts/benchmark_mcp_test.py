@@ -1,7 +1,10 @@
 """Exercise the MCP replay without requiring a token vocabulary."""
 
 import asyncio
+import socket
+from contextlib import contextmanager
 from dataclasses import replace
+from typing import Any, Iterator
 from unittest.mock import patch
 
 import pytest
@@ -27,9 +30,25 @@ from scripts.mcp_replay import (
 )
 
 
+@contextmanager
+def _no_network() -> Iterator[None]:
+    """Refuse connections, except the local pair a Windows event loop opens."""
+    connect, socketpair = socket.socket.connect, socket.socketpair
+
+    def local_pair(*args: Any, **kwargs: Any) -> tuple[socket.socket, socket.socket]:
+        with patch("socket.socket.connect", connect):
+            return socketpair(*args, **kwargs)
+
+    with (
+        patch("socket.socket.connect", side_effect=AssertionError("network")),
+        patch("socket.socketpair", local_pair),
+    ):
+        yield
+
+
 @pytest.fixture
 def tools() -> Catalog:
-    with patch("socket.socket.connect", side_effect=AssertionError("network")):
+    with _no_network():
         return asyncio.run(catalog({"shop_archive": 1, "shop": 2}))
 
 
@@ -131,7 +150,7 @@ def test_index_and_selected_schemas_convert_to_other_providers(tools: Catalog) -
 
 def test_benchmark_keeps_an_offline_control_and_counts_extra_calls() -> None:
     with (
-        patch("socket.socket.connect", side_effect=AssertionError("network")),
+        _no_network(),
         patch(
             "kerkov.tools.base_tool.BaseTool.execute",
             side_effect=AssertionError("execution"),

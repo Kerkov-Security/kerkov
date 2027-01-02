@@ -1,15 +1,18 @@
-"""Select remediation for failed rules from a pinned PCI DSS playbook."""
+"""Select remediation for failed rules from a pinned OpenSCAP playbook."""
 
 from __future__ import annotations
 
 from collections import defaultdict
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
-from kerkov.core.compliance.review import ReviewEvidence
+from kerkov.core.compliance.openscap import ScapProfileUnavailable
 from kerkov.core.compliance.scap_modules import SCAP_MODULES
+
+if TYPE_CHECKING:
+    from kerkov.core.compliance.review import ReviewEvidence
 
 _RULE_PREFIX = "xccdf_org.ssgproject.content_rule_"
 _NESTED_TASKS = ("block", "rescue", "always")
@@ -17,6 +20,145 @@ _SHARED_FACT_MODULES = {
     "ansible.builtin.package_facts",
     "ansible.builtin.service_facts",
 }
+
+# Upstream marks some changes to login, firewall and services low disruption.
+# Keep new rules and changes requiring local policy decisions opt-in.
+_AUTOMATIC_RULES = {
+    "audit_rules_login_events_faillock",
+    "audit_rules_login_events_faillog",
+    "audit_rules_login_events_lastlog",
+    "audit_rules_session_events_btmp",
+    "audit_rules_session_events_utmp",
+    "audit_rules_session_events_wtmp",
+    "audit_rules_usergroup_modification_group",
+    "audit_rules_usergroup_modification_gshadow",
+    "audit_rules_usergroup_modification_opasswd",
+    "audit_rules_usergroup_modification_passwd",
+    "audit_rules_usergroup_modification_shadow",
+    "coredump_disable_backtraces",
+    "coredump_disable_storage",
+    "disable_users_coredumps",
+    "file_permissions_cron_d",
+    "file_permissions_cron_daily",
+    "file_permissions_cron_hourly",
+    "file_permissions_cron_monthly",
+    "file_permissions_cron_weekly",
+    "file_permissions_crontab",
+    "file_permissions_etc_audit_rulesd",
+    "journald_compress",
+    "journald_storage",
+    "package_aide_installed",
+    "package_apparmor-utils_installed",
+    "package_audispd-plugins_installed",
+    "package_audit-audispd-plugins_installed",
+    "package_audit_installed",
+    "package_gnutls-utils_installed",
+    "package_nss-tools_installed",
+    "package_rsyslog-gnutls_installed",
+    "package_sequoia-sq_installed",
+}
+_AUTOMATIC_TAGS = {"low_disruption", "low_complexity", "no_reboot_needed"}
+# A new release may change the implementation while retaining the same rule and tags.
+_AUTOMATIC_MODULES = {
+    "ansible.builtin.apt",
+    "ansible.builtin.copy",
+    "ansible.builtin.debug",
+    "ansible.builtin.file",
+    "ansible.builtin.find",
+    "ansible.builtin.lineinfile",
+    "ansible.builtin.package",
+    "ansible.builtin.replace",
+    "ansible.builtin.set_fact",
+    "ansible.builtin.stat",
+    "community.general.ini_file",
+}
+_AUTOMATIC_COMMANDS = {
+    "/usr/sbin/service auditd restart",
+    'find -P /etc/audit/rules.d/ -maxdepth 1 -perm /u+xs,g+xwrs,o+xwrt  -type f -regextype posix-extended -regex "^.*rules$"',
+    *(
+        f"find -P /etc/cron.{period}/ -maxdepth 0 -perm /u+s,g+xwrs,o+xwrt  -type d"
+        for period in ("d", "hourly", "daily", "weekly", "monthly")
+    ),
+}
+_AUDIT_WATCHES = (
+    "audit_rules_login_events_",
+    "audit_rules_session_events_",
+    "audit_rules_usergroup_modification_",
+)
+_DEFAULT_RULES_FILE = "/etc/audit/rules.d/audit.rules"
+_RPM_FACTS_TASK = {
+    "name": "Check installed audit prerequisites in the local RPM database",
+    "ansible.builtin.package_facts": {"manager": "rpm"},
+}
+_AUDIT_SERVICE_TASK = {
+    "name": "Ensure initscripts-service is installed for the auditd restart",
+    "ansible.builtin.package": {"name": "initscripts-service", "state": "present"},
+    "when": "'initscripts-service' not in ansible_facts.packages",
+}
+_APT_AUDIT_PACKAGES = {
+    "package_audit_installed",
+    "package_audit-audispd-plugins_installed",
+    "package_audispd-plugins_installed",
+}
+
+
+def _audit_file_check(name: str, register: str) -> dict[str, Any]:
+    return {
+        "name": name,
+        "ansible.builtin.stat": {
+            "path": _DEFAULT_RULES_FILE,
+            "get_checksum": False,
+            "get_mime": False,
+        },
+        "register": register,
+    }
+
+
+def _audit_package_tasks(
+    install_loader: bool,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    # Both EL 10's separate loader and Debian's auditd can create a 0640
+    # default file. Only tighten a file created during this package install.
+    check = _audit_file_check(
+        "Check for an existing audit.rules file", "kerkov_prior_rules"
+    )
+    restrict = {
+        "name": "Remove group and other access from the new audit.rules file",
+        "ansible.builtin.file": {
+            "path": _DEFAULT_RULES_FILE,
+            "state": "file",
+            "follow": False,
+            "mode": "go-rwx",
+        },
+        "when": [
+            (
+                "kerkov_rules_install is changed"
+                if install_loader
+                else "kerkov_new_rules.stat.isreg | default(false)"
+            ),
+            "not kerkov_prior_rules.stat.exists",
+        ],
+    }
+    if install_loader:
+        install = {
+            "name": "Ensure audit-rules is installed to load the selected audit watches",
+            "ansible.builtin.package": {"name": "audit-rules", "state": "present"},
+            "register": "kerkov_rules_install",
+            "when": "'audit-rules' not in ansible_facts.packages",
+        }
+        return [_RPM_FACTS_TASK, check, install, restrict], []
+    after = _audit_file_check(
+        "Check whether auditd created audit.rules", "kerkov_new_rules"
+    )
+    return [check], [after, restrict]
+
+
+def is_automatic_candidate(rule_id: str) -> bool:
+    """A matching ID still needs the pinned playbook and task checks at preview."""
+    return (
+        rule_id.startswith(_RULE_PREFIX)
+        and rule_id.removeprefix(_RULE_PREFIX) in _AUTOMATIC_RULES
+    )
 
 
 def _controls(
@@ -106,6 +248,173 @@ def _review_reason(task: dict[str, Any], modules: set[str]) -> str | None:
     return None
 
 
+def _access_risk(rule: str, ssh_user: str, uses_sudo: bool) -> str | None:
+    if ssh_user == "root" and rule == "sshd_disable_root_login":
+        return "This fix would disable the SSH login used by the workflow."
+    if uses_sudo and rule in {
+        "sudo_require_authentication",
+        "sudo_require_reauthentication",
+        "sudo_remove_no_authenticate",
+        "sudo_remove_nopasswd",
+        "sudoers_validate_passwd",
+        "disallow_bypass_password_sudo",
+        "sudo_restrict_privilege_elevation_to_authorized",
+    }:
+        return "Changing sudo authorization could prevent the workflow from running as root."
+    if rule in {
+        "accounts_password_set_max_life_existing",
+        "account_disable_post_pw_expiration",
+        "accounts_set_post_pw_existing",
+        "accounts_no_uid_except_zero",
+        "no_empty_passwords_etc_shadow",
+        "no_password_auth_for_systemaccounts",
+        "no_shelllogin_for_systemaccounts",
+        "no_invalid_shell_accounts_unlocked",
+    }:
+        return "This fix could expire or lock the account used by the workflow."
+    if rule.startswith(
+        ("account_password_pam_faillock_", "accounts_passwords_pam_faillock_", "sssd_")
+    ) or rule in {
+        "enable_authselect",
+        "sshd_enable_pam",
+        "sshd_limit_user_access",
+        "package_pam_sss_installed",
+        "package_sssd_installed",
+        "service_sssd_enabled",
+        "sshd_use_strong_macs",
+        "sshd_use_strong_kex",
+        "sshd_use_approved_ciphers_ordered_stig",
+        "sshd_use_approved_kex_ordered_stig",
+        "sshd_use_approved_macs_ordered_stig",
+        "configure_crypto_policy",
+        "configure_custom_crypto_policy_cis",
+    }:
+        return (
+            "Changing authentication or cryptographic policy could prevent SSH access."
+        )
+    if {"ufw", "iptables", "ip6tables", "nftables"}.intersection(
+        rule.replace("-", "_").split("_")
+    ):
+        return "Changing host firewall packages or rules could interrupt the workflow's SSH connection."
+    # Some loopback and SSH exception groups install firewalld themselves.
+    if rule.startswith("firewalld_") or rule in {
+        "firewalld-backend",
+        "package_firewalld_installed",
+        "service_firewalld_enabled",
+        "configured_firewalld_default_deny",
+        "configure_firewalld_ports",
+    }:
+        return "Installing or changing firewalld could interrupt the workflow's SSH connection."
+    if rule in {
+        "service_fapolicyd_enabled",
+        "service_usbguard_enabled",
+        "usbguard_generate_policy",
+        "auditd_data_retention_admin_space_left_action",
+        "auditd_overflow_action",
+    }:
+        return "This policy could interrupt access or block the remaining remediation tasks."
+    return None
+
+
+def _apt_package_task(task: dict[str, Any]) -> dict[str, Any]:
+    for module in ("ansible.builtin.package", "ansible.builtin.apt"):
+        options = task.get(module)
+        if (
+            not isinstance(options, dict)
+            or set(options) != {"name", "state"}
+            or options["state"] not in ("present", "absent")
+        ):
+            continue
+        # Unattended upgrades can hold the dpkg frontend lock for several
+        # minutes. Let apt wait for the owner without replaying any tasks.
+        package = {**options, "lock_timeout": 300}
+        result = task.copy()
+        if options == {"name": "aide", "state": "present"}:
+            # aide-common supplies aideinit, but its optional mail client pulls in Postfix.
+            del result[module]
+            result["name"] = (
+                f"{task['name']} (aide and aide-common without recommended packages)"
+            )
+            module = "ansible.builtin.apt"
+            package.update(name=["aide", "aide-common"], install_recommends=False)
+        result[module] = package
+        return result
+    return task
+
+
+def _profile_vars(values: Any) -> bool:
+    return isinstance(values, dict) and all(
+        isinstance(key, str) and not key.startswith("ansible_") for key in values
+    )
+
+
+def _valid_task(task: Any, depth: int = 0) -> bool:
+    if (
+        depth > 16
+        or not isinstance(task, dict)
+        or not all(isinstance(key, str) for key in task)
+        or not (depth or isinstance(task.get("name"), str))
+        or not _profile_vars(task.get("vars", {}))
+    ):
+        return False
+    tags = task.get("tags", [])
+    if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
+        return False
+    for group in _NESTED_TASKS:
+        children = task.get(group, [])
+        if not isinstance(children, list) or not all(
+            _valid_task(child, depth + 1) for child in children
+        ):
+            return False
+    return True
+
+
+def _automatic_task(task: dict[str, Any]) -> bool:
+    for key, value in task.items():
+        if key in _NESTED_TASKS:
+            if not all(_automatic_task(child) for child in value):
+                return False
+        elif key == "ansible.builtin.command":
+            if not isinstance(value, str) or value.strip() not in _AUTOMATIC_COMMANDS:
+                return False
+        elif key not in _AUTOMATIC_MODULES and key not in {
+            "name",
+            "tags",
+            "when",
+            "register",
+            "loop",
+            "with_items",
+            "failed_when",
+            "changed_when",
+            "check_mode",
+        }:
+            return False
+    return True
+
+
+def validated_scap_play(pinned_playbook: bytes) -> dict[str, Any]:
+    """Require the known profile play format before publishing or selecting tasks."""
+    try:
+        source = yaml.safe_load(pinned_playbook)
+    except (yaml.YAMLError, RecursionError) as exc:
+        raise ValueError("The pinned OpenSCAP playbook is invalid") from exc
+    if (
+        not isinstance(source, list)
+        or len(source) != 1
+        or not isinstance(source[0], dict)
+        or set(source[0]) != {"name", "hosts", "vars", "tasks"}
+        or source[0]["hosts"] != "all"
+        or not _profile_vars(source[0]["vars"])
+        or not isinstance(source[0]["tasks"], list)
+        or not source[0]["tasks"]
+        or not all(_valid_task(task) for task in source[0]["tasks"])
+    ):
+        raise ScapProfileUnavailable(
+            "The pinned OpenSCAP playbook has an unsupported structure"
+        )
+    return source[0]
+
+
 def plan_scap_fixes(
     *,
     workspace: Path,
@@ -116,8 +425,13 @@ def plan_scap_fixes(
     selected: list[str] | None,
     ssh_user: str,
     uses_sudo: bool,
+    os_id: str = "rhel",
+    os_major: int | None = None,
+    automatic: bool = False,
 ) -> dict[str, Any]:
     """Write a single-host play from the matching, runnable rule task groups."""
+    if automatic and selected is not None:
+        raise ValueError("Choose either automatic or individual OpenSCAP fixes")
     controls = _controls(evidence, workspace, assessment)
     tagged = {
         control["control_id"].removeprefix(_RULE_PREFIX): control["control_id"]
@@ -130,76 +444,59 @@ def plan_scap_fixes(
         if control["xccdf_result"] == "fail"
     }
     if not failed:
-        raise ValueError("The saved PCI DSS assessment has no failed checks")
-    try:
-        source = yaml.safe_load(pinned_playbook)
-    except yaml.YAMLError as exc:
-        raise ValueError("The pinned PCI DSS playbook is invalid") from exc
-    if (
-        not isinstance(source, list)
-        or len(source) != 1
-        or not isinstance(source[0], dict)
-        or set(source[0]) != {"name", "hosts", "vars", "tasks"}
-        or source[0]["hosts"] != "all"
-        or not isinstance(source[0]["vars"], dict)
-        or not isinstance(source[0]["tasks"], list)
-    ):
-        raise ValueError("The pinned PCI DSS playbook has an unsupported structure")
-    play = source[0]
+        raise ValueError("The saved OpenSCAP assessment has no failed checks")
+    candidates = {
+        rule_id for rule_id in tagged.values() if is_automatic_candidate(rule_id)
+    }
+    inspect_rules = candidates | failed.keys()
+    play = validated_scap_play(pinned_playbook)
     reasons: dict[str, str] = {}
     rule_modules: dict[str, set[str]] = defaultdict(set)
     groups: dict[str, list[tuple[int, dict[str, Any]]]] = defaultdict(list)
     shared_facts: list[tuple[int, dict[str, Any]]] = []
     for index, task in enumerate(play["tasks"]):
+        if os_id in {"ubuntu", "debian"}:
+            task = _apt_package_task(task)
         tags = task.get("tags", [])
         rule_ids = {tagged[tag] for tag in tags if tag in tagged}
         if not rule_ids and "always" in tags:
             modules = task.keys() - {"name", "tags"}
             if len(modules) != 1 or not modules <= _SHARED_FACT_MODULES:
                 raise ValueError(
-                    "The pinned PCI DSS playbook contains an unsupported shared task"
+                    "The pinned OpenSCAP playbook contains an unsupported shared task"
                 )
             shared_facts.append((index, task))
             continue
-        for rule_id in rule_ids & failed.keys():
+        for rule_id in rule_ids & inspect_rules:
             groups[rule_id].append((index, task))
             if len(rule_ids) != 1:
                 reasons[rule_id] = "This task is shared with another rule."
             elif reason := _review_reason(task, rule_modules[rule_id]):
                 reasons[rule_id] = reason
-    root_login = f"{_RULE_PREFIX}sshd_disable_root_login"
-    if ssh_user == "root" and root_login in failed:
-        reasons[root_login] = (
-            "This fix would disable the SSH login used by the workflow."
-        )
-    sudo_auth = f"{_RULE_PREFIX}sudo_require_authentication"
-    if uses_sudo and sudo_auth in failed:
-        reasons[sudo_auth] = (
-            "This fix would require a sudo password for the workflow's SSH account."
-        )
-    for rule in (
-        "accounts_password_set_max_life_existing",
-        "account_disable_post_pw_expiration",
-    ):
-        rule_id = f"{_RULE_PREFIX}{rule}"
-        if rule_id in failed:
-            reasons[rule_id] = "This fix could expire the account used by the workflow."
 
-    firewall_package = f"{_RULE_PREFIX}package_firewalld_installed"
-    if firewall_package in failed:
-        reasons[firewall_package] = (
-            "Installing firewalld can enable it at boot and interrupt SSH after a restart."
+    # Verification can make previously inapplicable checks fail. Only offer
+    # another pass if the same pinned play has eligible tasks for those checks.
+    eligible = {
+        rule_id
+        for rule_id in candidates
+        if groups[rule_id]
+        and rule_id not in reasons
+        and not _access_risk(rule_id.removeprefix(_RULE_PREFIX), ssh_user, uses_sudo)
+        and all(
+            _AUTOMATIC_TAGS.issubset(task["tags"]) and _automatic_task(task)
+            for _, task in groups[rule_id]
         )
-    firewall_service = f"{_RULE_PREFIX}service_firewalld_enabled"
-    if firewall_service in failed:
-        reasons[firewall_service] = (
-            "Starting the firewall could interrupt the workflow's SSH connection."
-        )
-
+    }
     available = []
     manual = []
+    install_loader = os_id in {"almalinux", "rocky"} and os_major == 10
+    before_audit, after_audit = _audit_package_tasks(install_loader)
+    audit_packages: set[str] = set()
+    restart_audit: set[str] = set()
     for rule_id, title in sorted(failed.items()):
-        reason = reasons.get(rule_id)
+        reason = _access_risk(
+            rule_id.removeprefix(_RULE_PREFIX), ssh_user, uses_sudo
+        ) or reasons.get(rule_id)
         if reason or not groups[rule_id]:
             manual.append(
                 {
@@ -209,32 +506,58 @@ def plan_scap_fixes(
                 }
             )
         else:
+            task_names = [task["name"] for _, task in groups[rule_id]]
+            if (
+                os_id in {"rhel", "almalinux", "rocky"}
+                and os_major == 9
+                and any(
+                    task.get("ansible.builtin.command")
+                    == "/usr/sbin/service auditd restart"
+                    for _, task in groups[rule_id]
+                )
+            ):
+                restart_audit.add(rule_id)
+                task_names[:0] = [_RPM_FACTS_TASK["name"], _AUDIT_SERVICE_TASK["name"]]
+            suffix = rule_id.removeprefix(_RULE_PREFIX)
+            if (install_loader and suffix.startswith(_AUDIT_WATCHES)) or (
+                os_id in {"debian", "ubuntu"} and suffix in _APT_AUDIT_PACKAGES
+            ):
+                audit_packages.add(rule_id)
+                task_names[:0] = [task["name"] for task in before_audit]
+                task_names.extend(task["name"] for task in after_audit)
             available.append(
                 {
                     "id": rule_id,
                     "title": title,
-                    "tasks": [task["name"] for _, task in groups[rule_id]],
+                    "automatic": rule_id in eligible,
+                    "tasks": task_names,
                 }
             )
     allowed = {rule["id"] for rule in available}
     selection = allowed if selected is None else set(selected)
+    if automatic:
+        selection = {rule["id"] for rule in available if rule["automatic"]}
     if selected is not None and (
         len(selection) != len(selected) or not selection <= allowed
     ):
-        raise ValueError("Choose distinct PCI DSS checks with available fixes")
-    tasks = (
-        sorted([*shared_facts, *(item for rule in selection for item in groups[rule])])
-        if selection
-        else []
-    )
-    if tasks:
+        raise ValueError("Choose distinct OpenSCAP checks with available fixes")
+    tasks = before_audit if selection & audit_packages else []
+    if selection & restart_audit:
+        tasks.extend([_RPM_FACTS_TASK, _AUDIT_SERVICE_TASK])
+    if selection:
+        ordered = sorted(
+            [*shared_facts, *(item for rule in selection for item in groups[rule])]
+        )
+        tasks.extend(task for _, task in ordered)
+        if selection & audit_packages:
+            tasks.extend(after_audit)
         destination.write_text(
             yaml.safe_dump(
                 [
                     {
                         **play,
                         "hosts": "selected_asset",
-                        "tasks": [task for _, task in tasks],
+                        "tasks": tasks,
                     }
                 ],
                 sort_keys=False,
@@ -252,6 +575,8 @@ def plan_scap_fixes(
     return {
         "modules": modules,
         "available": available,
+        "automatic": automatic,
+        "automatic_candidates": sorted(eligible),
         "manual": manual,
         "selected": sorted(selection),
         "task_count": len(tasks),

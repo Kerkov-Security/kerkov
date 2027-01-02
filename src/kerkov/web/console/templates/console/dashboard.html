@@ -7,24 +7,24 @@
     <title>Kerkov Web Console</title>
     <link rel="icon" type="image/png" href="{% static 'console/brand/favicon.png' %}">
     <script src="{% static 'console/theme.js' %}?v=2"></script>
-    <link rel="stylesheet" href="{% static 'console/dashboard.css' %}?v=20">
+    <link rel="stylesheet" href="{% static 'console/dashboard.css' %}?v=21">
     <link rel="stylesheet" href="{% static 'console/controls.css' %}?v=3">
     <link rel="stylesheet" href="{% static 'console/inventory.css' %}?v=3">
-    <link rel="stylesheet" href="{% static 'console/providers.css' %}?v=6">
+    <link rel="stylesheet" href="{% static 'console/providers.css' %}?v=7">
     <link rel="stylesheet" href="{% static 'console/agents.css' %}?v=3">
     <link rel="stylesheet" href="{% static 'console/network-map.css' %}?v=7">
     <script src="{% static 'console/agents.js' %}?v=2" defer></script>
     <link rel="stylesheet" href="{% static 'console/resource-profile.css' %}?v=3">
-    <link rel="stylesheet" href="{% static 'console/compliance.css' %}?v=29">
-    <script src="{% static 'console/compliance-projects.js' %}?v=9" defer></script>
+    <link rel="stylesheet" href="{% static 'console/compliance.css' %}?v=33">
+    <script src="{% static 'console/compliance-projects.js' %}?v=15" defer></script>
     <script src="{% static 'console/compliance-builder.js' %}?v=1" defer></script>
-    <script src="{% static 'console/compliance-fixes.js' %}?v=8" defer></script>
-    <script src="{% static 'console/assessment-guide.js' %}?v=1" defer></script>
-    <script src="{% static 'console/host-compliance.js' %}?v=50" defer></script>
+    <script src="{% static 'console/compliance-fixes.js' %}?v=12" defer></script>
+    <script src="{% static 'console/assessment-guide.js' %}?v=4" defer></script>
+    <script src="{% static 'console/host-compliance.js' %}?v=59" defer></script>
     <script src="{% static 'console/resource-profile.js' %}?v=4" defer></script>
     <script src="{% static 'console/inventory.js' %}?v=23" defer></script>
-    <script src="{% static 'console/provider-settings.js' %}?v=5" defer></script>
-    <script src="{% static 'console/providers.js' %}?v=3" defer></script>
+    <script src="{% static 'console/provider-settings.js' %}?v=6" defer></script>
+    <script src="{% static 'console/providers.js' %}?v=4" defer></script>
     <script src="{% static 'console/network-map.js' %}?v=8" defer></script>
     <link rel="stylesheet" href="{% static 'console/engagements.css' %}?v=6">
     <link rel="stylesheet" href="{% static 'console/training.css' %}?v=2">
@@ -43,8 +43,9 @@
     <link rel="stylesheet" href="{% static 'console/mcp.css' %}?v=2">
     <script src="{% static 'console/mcp.js' %}?v=4" defer></script>
     <script src="{% static 'console/elicitation.js' %}?v=1" defer></script>
+    <script src="{% static 'console/activity.js' %}?v=1" defer></script>
     <script src="{% static 'console/queue.js' %}?v=2" defer></script>
-    <script src="{% static 'console/dashboard.js' %}?v=62" defer></script>
+    <script src="{% static 'console/dashboard.js' %}?v=66" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#message-input">Skip to conversation</a>
@@ -194,7 +195,7 @@
                 <div class="compliance-host-picker">
                   <label for="compliance-host">Host</label>
                   <select id="compliance-host" disabled></select>
-                  <button id="compliance-add-asset" type="button" class="inventory-link">+ Add host</button>
+                  <button id="compliance-add-asset" type="button" class="inventory-button">+ Add host</button>
                 </div>
                 <label id="compliance-access-choice" class="compliance-access-choice" hidden>SSH endpoint<select id="compliance-access-select"></select></label>
               </div>
@@ -209,6 +210,17 @@
               <section id="compliance-profile-settings" class="compliance-profile-settings" aria-labelledby="compliance-baseline-heading">
                 <div class="compliance-step-heading"><h3 id="compliance-baseline-heading">Profiles</h3><span id="compliance-profile-name" class="compliance-caption">Linux account protection</span></div>
                 <div class="compliance-profile-toolbar">
+                  <div id="compliance-auto-options" class="compliance-auto-options">
+                    <label for="compliance-auto-goal">Benchmark</label>
+                    <select id="compliance-auto-goal">
+                      <option value="all">All profiles</option>
+                      {% for goal, label in compliance_benchmarks.items %}
+                      <option value="{{ goal }}">{{ label }}</option>
+                      {% endfor %}
+                      <option value="other">Other profiles</option>
+                      <option value="hardening">General Linux hardening</option>
+                    </select>
+                  </div>
                   <button type="button" id="compliance-auto" class="inventory-button" aria-pressed="false">Recommend a profile</button>
                   <button type="button" id="compliance-new-profile" class="inventory-button">New profile</button>
                   <button type="button" id="compliance-open-fixes" class="inventory-button">Community fixes</button>
@@ -216,6 +228,12 @@
                 <div class="compliance-profile-filters">
                   <label class="sr-only" for="compliance-profile-search">Search profiles</label><input id="compliance-profile-search" type="search" placeholder="Search profiles or platforms">
                   <label class="sr-only" for="compliance-profile-source">Profile source</label><select id="compliance-profile-source"><option value="all">All sources</option><option value="builtin">Built-in baselines</option><option value="community">Community profiles</option><option value="custom">My profiles</option><option value="local">Local projects</option></select>
+                  <label class="sr-only" for="compliance-profile-sort">Sort profiles</label>
+                  <select id="compliance-profile-sort">
+                    <option value="default">Default order</option>
+                    <option value="os">Sort by OS</option>
+                    <option value="name">Sort by name</option>
+                  </select>
                 </div>
                 <p id="compliance-profile-count" class="compliance-caption" role="status" hidden></p>
                 <div class="compliance-profile-library" tabindex="0" role="region" aria-label="Available compliance profiles">
@@ -239,21 +257,13 @@
                 <p id="compliance-selection" class="compliance-selection">Choose a Linux host to start an assessment.</p>
                 <p id="compliance-settings-status" class="compliance-caption" role="status"></p>
                 <div id="compliance-role-option"></div>
-                <label id="compliance-auto-options" class="compliance-auto-options" hidden>Assessment goal
-                  <select id="compliance-auto-goal">
-                    <option value="hardening">General Linux hardening</option>
-                    <option value="cis">CIS Linux</option>
-                    <option value="stig">DISA STIG</option>
-                    <option value="pci">PCI DSS v4.0.1</option>
-                  </select>
-                </label>
                   <div class="compliance-actions compliance-main-actions">
                     <button type="button" id="compliance-scap-recheck" class="inventory-button" hidden>Recheck Ansible</button>
                     <button id="compliance-customize" type="button" class="inventory-button" aria-expanded="false" aria-controls="compliance-advanced">Customize</button>
                     <button id="compliance-project-retry" type="button" class="inventory-button" hidden>Check profile again</button>
-                    <button id="compliance-project-prepare" type="button" class="inventory-button inventory-primary" aria-describedby="compliance-project-status" hidden disabled>Download &amp; prepare</button>
+                    <button id="compliance-project-prepare" type="button" class="inventory-button" aria-describedby="compliance-project-status" hidden disabled>Download &amp; prepare</button>
+                    <button type="button" class="inventory-button" data-compliance-action="assess">Scan host</button>
                     <div id="compliance-auto-choice"></div>
-                    <button type="button" class="inventory-button inventory-primary" data-compliance-action="assess">Scan host</button>
                     <button type="button" class="inventory-button" data-compliance-action="preview" aria-describedby="compliance-preview-warning" hidden>Preview fixes</button>
                   </div>
                   <p id="compliance-preview-warning" class="compliance-caption" hidden>Preview fixes uses Ansible check mode, which can still make changes. Tool approvals still apply.</p>
@@ -268,7 +278,7 @@
                   <details id="compliance-advanced" class="compliance-advanced">
                     <summary>Customize assessment</summary>
                     <div class="compliance-customize-heading"><h3 id="compliance-customize-heading" tabindex="-1">Customize assessment</h3><button id="compliance-customize-done" type="button" class="inventory-button">Done</button></div>
-                    <button id="compliance-complete-settings" type="button" class="inventory-link">Complete missing settings →</button>
+                    <button id="compliance-complete-settings" type="button" class="inventory-button">Complete missing settings →</button>
                   <details id="compliance-connection" class="compliance-connection">
                     <summary><span>SSH connection</span><span id="compliance-connection-summary">Set up access</span></summary>
                     <p id="compliance-access-status" class="compliance-caption" role="status" aria-live="polite">Recorded access is retrieved from this engagement.</p>
@@ -284,7 +294,7 @@
                   </details>
                   <details id="compliance-custom" class="compliance-connection" hidden>
                     <summary id="compliance-project-settings-title">Existing project settings</summary>
-                    <p id="compliance-project-help" class="compliance-caption">Select a local InSpec project containing inspec.yml. Prepare its dependencies with inspec vendor before scanning. Assess asset does not require an Ansible playbook.</p>
+                    <p id="compliance-project-help" class="compliance-caption">Select a local InSpec project containing inspec.yml. Prepare its dependencies with inspec vendor before scanning. Scan host does not require an Ansible playbook.</p>
                     <div class="compliance-fields">
                       <label id="compliance-local-profile">InSpec project directory<input name="profile" maxlength="4096" placeholder="profiles/downloaded-project"></label>
                       <label>Inputs file (optional)<input name="inputs_file" maxlength="4096"></label>
@@ -315,8 +325,6 @@
                     <p class="compliance-caption"><strong>Controller checks</strong> cover the datastream and Ansible. Scan preparation checks the local SSH files and rechecks the digest before approval.</p>
                     <p class="compliance-caption"><strong>The approved scan</strong> checks SSH access, the Linux distribution and version, Python, privileges and OpenSCAP on the target. Installing a missing scanner requires separate approval.</p>
                   </details>
-                  <label class="compliance-sudo"><input name="bootstrap_python" type="checkbox"> Allow installing missing Python 3 during apply</label>
-                  <p class="compliance-caption">Optional: install from target repositories on Debian/Ubuntu/Alpine using privilege escalation. Preview reports missing Python without installing it.</p>
                   <p id="compliance-changes" class="compliance-caption"></p>
                   <p id="compliance-action-help" class="compliance-caption">Preview fixes before applying fixes. Tool approvals still apply.</p>
                   <details id="compliance-profile-options" class="compliance-connection"><summary>Profile imports</summary>
@@ -347,7 +355,8 @@
                   <div class="compliance-fix-filters">
                     <label>Search fixes<input id="compliance-fix-search" type="search" maxlength="120" placeholder="Benchmark, platform, or publisher"></label>
                     <label>Benchmark family<select id="compliance-fix-family">
-                      <option value="all">All families</option><option>Hardening</option><option>DISA STIG</option><option>PCI DSS</option>
+                      <option value="all">All families</option>
+                      {% for family in compliance_fix_families %}<option>{{ family }}</option>{% endfor %}
                     </select></label>
                     <label>Show<select id="compliance-fix-filter">
                       <option value="all">All sources</option><option value="imported">Available locally</option>
@@ -358,7 +367,7 @@
                 <p id="compliance-fix-status" class="compliance-caption" role="status"></p>
                 <section id="compliance-fix-review" hidden aria-labelledby="compliance-fix-review-title">
                   <div class="compliance-fix-header"><h4 id="compliance-fix-review-title"></h4>
-                    <button type="button" id="compliance-fix-back" class="inventory-button">Back to fixes</button>
+                    <button type="button" id="compliance-fix-back" class="inventory-button inventory-primary">Back to fixes</button>
                   </div>
                   <dl id="compliance-fix-facts"></dl>
                   <p id="compliance-fix-text" class="compliance-caption"></p>
@@ -398,15 +407,17 @@
                   <div class="compliance-actions">
                     <button id="compliance-reassess" type="button" class="inventory-button">Rescan saved profile</button>
                     <button id="compliance-export-html" type="button" class="inventory-button">Download HTML report</button>
-                    <button id="compliance-result-preview" type="button" class="inventory-button inventory-primary" hidden>View fix guidance</button>
-                    <button id="compliance-review-apply" type="button" class="inventory-button inventory-primary" hidden>Open saved preview</button>
+                    <button id="compliance-result-preview" type="button" class="inventory-button" hidden>View fix guidance</button>
+                    <button id="compliance-result-automatic" type="button" class="inventory-button compliance-automatic" aria-describedby="compliance-automatic-notice" hidden>Automatic fixes</button>
+                    <button id="compliance-review-apply" type="button" class="inventory-button" hidden>Open saved preview</button>
                   </div>
                 </div>
                 <p id="compliance-result-preview-warning" class="compliance-caption" hidden>Preview fixes uses Ansible check mode, which can still make changes. Tool approvals still apply.</p>
+                <p id="compliance-automatic-notice" class="compliance-caption" hidden>Automatic fixes will preview, apply and verify eligible failed checks. Login, firewall and reboot changes stay out. Tool approvals still apply.</p>
                 <p id="compliance-outcome-notice" class="compliance-caption" hidden></p>
                 <div id="compliance-metrics" class="compliance-metrics" aria-label="Assessment counts" hidden></div>
                 <p id="compliance-coverage-note" class="compliance-caption"></p>
-                <button id="compliance-new-failures" type="button" class="inventory-link" aria-controls="compliance-controls" hidden></button>
+                <button id="compliance-new-failures" type="button" class="inventory-button" aria-controls="compliance-controls" hidden></button>
                 <p id="compliance-export-status" class="compliance-caption" role="status" aria-live="polite"></p>
               </section>
               <section id="compliance-run-review" class="compliance-run-review" hidden aria-label="Saved assessment and remediation plan">
@@ -540,6 +551,11 @@
                           </select>
                         </label>
                         </div>
+                        <span id="chatgpt-plan-indicator" class="chatgpt-plan-indicator" hidden>
+                          <svg class="chatgpt-logo" aria-hidden="true"><use href="#icon-chatgpt"/></svg>
+                          <span id="chatgpt-plan-indicator-text" role="status">Using ChatGPT plan</span>
+                          <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">Manage usage</a>
+                        </span>
                         <span id="provider-picker-status" role="status" aria-live="polite"></span>
                       </div>
                       <button id="send-button" type="submit" disabled aria-label="Send message" title="Send message">
@@ -690,7 +706,12 @@
                     <div id="inventory-evidence-content" hidden><p id="inventory-evidence-title"></p><pre id="inventory-evidence-body"></pre><p class="inventory-hint" id="inventory-evidence-truncated" hidden>Showing the first 32,000 characters. Ask Kerkov to recall this artifact for more.</p></div>
                     <p id="inventory-evidence-error" class="inventory-error" role="alert" hidden></p>
                   </section>
-                  <div class="inventory-detail-actions"><button id="inventory-profile-open" class="inventory-button inventory-primary" type="button">Open resource profile</button><button id="inventory-use" class="inventory-button inventory-primary" type="button">Use in conversation</button><button id="inventory-edit" class="inventory-button" type="button">Edit details</button></div>
+                  <div class="inventory-detail-actions">
+                    <button id="inventory-profile-open" class="inventory-button inventory-primary" type="button">Open resource profile</button>
+                    <button id="inventory-ssh" class="inventory-button" type="button" hidden>Set up SSH</button>
+                    <button id="inventory-use" class="inventory-button inventory-primary" type="button">Use in conversation</button>
+                    <button id="inventory-edit" class="inventory-button" type="button">Edit details</button>
+                  </div>
                   <p class="inventory-hint">Roles organize context; your operating mode and approval rules still apply.</p>
                 </div>
                 <form id="inventory-form" hidden>
@@ -726,7 +747,11 @@
               <div class="profile-toolbar"><button id="profile-back" class="inventory-link" type="button">← Back to inventory</button><button id="profile-refresh" class="inventory-button" type="button">Refresh</button></div>
               <header class="profile-header">
                 <div><p class="eyebrow" id="profile-roles"></p><h2 id="profile-heading" tabindex="-1"></h2><p id="profile-address" class="profile-address"></p><p id="profile-context" class="profile-meta"></p><p id="profile-recorded" class="profile-meta"></p><p id="profile-observed" class="profile-meta"></p></div>
-                <div class="profile-header-actions"><button id="profile-compliance" class="inventory-button inventory-primary" type="button">Make compliant</button><button id="profile-investigate" class="inventory-button" type="button">Investigate</button></div>
+                <div class="profile-header-actions">
+                  <button id="profile-compliance" class="inventory-button inventory-primary" type="button">Make compliant</button>
+                  <button id="profile-ssh" class="inventory-button" type="button" hidden>Set up SSH</button>
+                  <button id="profile-investigate" class="inventory-button" type="button">Investigate</button>
+                </div>
               </header>
               <p id="profile-status" class="profile-meta" role="status" aria-live="polite"></p>
               <nav class="profile-tabs" role="tablist" aria-label="Resource profile views">
@@ -987,8 +1012,20 @@
           </div>
         </div>
         <div id="provider-oauth-guidance" class="provider-status" hidden>
-          <p>Sign in with your ChatGPT account. Your login is saved securely on the computer running Kerkov.</p>
-          <button id="provider-login" class="provider-primary" type="button">Sign in with ChatGPT</button>
+          <section class="codex-sign-in" aria-labelledby="codex-browser-heading">
+            <h3 id="codex-browser-heading">Codex sign-in</h3>
+            <p>Sign in with your ChatGPT account. Your login is saved securely on the computer running Kerkov.</p>
+            <p id="codex-browser-state" class="codex-sign-in-state" hidden></p>
+            <button id="provider-login" class="provider-primary" type="button">Sign in with ChatGPT</button>
+            <button id="codex-browser-use" class="provider-secondary" type="button" hidden>Use this sign-in</button>
+          </section>
+          <section class="codex-sign-in" aria-labelledby="codex-plan-heading">
+            <h3 id="codex-plan-heading">Use your ChatGPT plan <span class="codex-preview">Preview</span></h3>
+            <p>Complete eligible AI requests in Kerkov with the usage included in your ChatGPT plan or credits balance. Kerkov charges nothing itself.</p>
+            <p id="codex-plan-state" class="codex-sign-in-state" hidden></p>
+            <button id="codex-plan-login" class="chatgpt-button" type="button"><svg class="chatgpt-logo" aria-hidden="true"><use href="#icon-chatgpt"/></svg>Continue with ChatGPT</button>
+            <button id="codex-plan-use" class="provider-secondary" type="button" hidden>Use this sign-in</button>
+          </section>
           <a id="provider-login-link" target="_blank" rel="noopener noreferrer" hidden>Continue to ChatGPT ↗</a>
           <button id="provider-login-cancel" class="provider-secondary" type="button" hidden>Cancel sign-in</button>
           <p>Use a browser on the same computer as Kerkov so the local sign-in callback can complete.</p>
@@ -1000,6 +1037,12 @@
         <p class="provider-status">Connection checks may use a small amount of provider tokens.</p>
         <p id="provider-default-summary" class="provider-settings-default provider-status"></p>
       </section>
+    </dialog>
+    <dialog id="chatgpt-plan-welcome" class="provider-dialog chatgpt-plan-welcome" aria-labelledby="chatgpt-plan-welcome-heading" aria-describedby="chatgpt-plan-welcome-text">
+      <svg class="chatgpt-logo" aria-hidden="true"><use href="#icon-chatgpt"/></svg>
+      <h2 id="chatgpt-plan-welcome-heading">You're using your ChatGPT plan</h2>
+      <p id="chatgpt-plan-welcome-text" class="provider-description">Eligible AI requests in Kerkov use your ChatGPT plan. You can manage usage in <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">ChatGPT settings</a>. Choose a model to start.</p>
+      <form method="dialog"><button class="provider-primary" type="submit" autofocus>Got it</button></form>
     </dialog>
     <dialog id="htb-dialog" class="provider-dialog" aria-labelledby="htb-heading">
       <header class="provider-dialog-header">

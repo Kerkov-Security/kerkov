@@ -651,6 +651,61 @@ class AllowRuleChoicesTest(unittest.TestCase):
             )
 
 
+class ProcessRunApprovalTest(unittest.TestCase):
+    """`run` types and submits, but it is a grant of its own."""
+
+    RUN = {"action": "run", "session_id": "s1", "text": "id", "timeout": 5000}
+
+    def _evaluate(self, *rules):
+        engine = ApprovalRulesEngine(file_rules=parse_rules(list(rules)))
+        return engine.evaluate_call(ProcessTool(), self.RUN)
+
+    def test_saved_approvals_for_other_actions_do_not_allow_run(self):
+        tool, engine = ProcessTool(), ApprovalRulesEngine()
+        for action in ("paste", "submit", "poll"):
+            for choice in allow_rule_choices(tool, {**self.RUN, "action": action}):
+                engine.add_session_rule(choice.rule)
+        self.assertIsNone(engine.evaluate_call(tool, self.RUN))
+
+    def test_default_rules_do_not_allow_run(self):
+        engine = ApprovalRulesEngine.from_file(default_approvals_source())
+        self.assertIsNone(engine.evaluate_call(ProcessTool(), self.RUN))
+
+    def test_saved_run_approval_covers_only_run(self):
+        tool, engine = ProcessTool(), ApprovalRulesEngine()
+        rule = broad_allow_rule(tool, self.RUN)
+        assert rule is not None
+        engine.add_session_rule(rule)
+        self.assertEqual(engine.evaluate_call(tool, {**self.RUN, "text": "w"}), "allow")
+        for action in ("paste", "submit", "kill"):
+            self.assertIsNone(
+                engine.evaluate_call(tool, {**self.RUN, "action": action})
+            )
+
+    def test_exact_run_approval_survives_a_different_wait(self):
+        tool, engine = ProcessTool(), ApprovalRulesEngine()
+        rule = exact_allow_rule(tool, self.RUN)
+        assert rule is not None
+        engine.add_session_rule(rule)
+        self.assertEqual(
+            engine.evaluate_call(tool, {**self.RUN, "timeout": 1}), "allow"
+        )
+        self.assertIsNone(engine.evaluate_call(tool, {**self.RUN, "text": "w"}))
+
+    def test_denying_paste_or_submit_denies_run(self):
+        allow_run = {"allow": "process({'action': 'run'})"}
+        for denied in (
+            "process({'action': 'paste'})",
+            "process({'action': 'submit'})",
+            "process({'action': 'paste', 'text': 'i*'})",
+        ):
+            with self.subTest(denied=denied):
+                self.assertEqual(self._evaluate(allow_run, {"deny": denied}), "deny")
+        other_text = {"deny": "process({'action': 'paste', 'text': 'rm *'})"}
+        self.assertEqual(self._evaluate(allow_run, other_text), "allow")
+        self.assertIsNone(self._evaluate({"deny": "process({'action': 'kill'})"}))
+
+
 class BroadRuleBoundaryTest(unittest.TestCase):
     """The origin rung must not leak past the host it was granted for."""
 
@@ -929,6 +984,8 @@ class ShippedReadRulesTest(unittest.TestCase):
             home / ".kerkov" / "settings.json",
             home / ".KERKOV" / "Credentials.json",
             Path("/opt/kerkov/data/providers/codex/auth.json"),
+            Path("/opt/kerkov/data/providers/codex/auth-plan.json"),
+            home / ".kerkov" / "providers" / "codex" / "auth-plan-host.json",
         ):
             for engine in _shipped_engines():
                 with self.subTest(path=path):

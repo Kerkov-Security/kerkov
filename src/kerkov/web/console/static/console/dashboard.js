@@ -64,7 +64,7 @@ function syncComposerStartHint() {
 // Every path that adds, clears or replaces the transcript changes the stream's children.
 new MutationObserver(syncComposerStartHint).observe(stream, { childList: true });
 
-const MAX_ACTIVITY_ITEMS = 40;
+const MAX_HELD_NOTICES = 40;
 let socket = null;
 let sessionReady = false;
 let busy = false;
@@ -83,6 +83,8 @@ let activeTool = null;
 let assistantStream = null;
 let replyWaitTimer = null;
 let followingLatest = true;
+let latestTop = 0;
+const activityFeed = new ActivityFeed({ stream, append: appendTranscriptItem, last: lastTranscriptItem });
 let deferredHistory = null;
 const inventoryPanel = new InventoryPanel({
   send: sendSocketEvent,
@@ -274,20 +276,11 @@ function renderSavedHistory(payload, prepend = false) {
   const restoreFocus = previousButton && document.activeElement === previousButton;
   previousButton?.remove();
   const fragment = document.createDocumentFragment();
-  let toolGroup = null;
   for (const message of payload.messages || []) {
     if (message.role === "tool") {
-      if (!toolGroup) {
-        toolGroup = createActivityGroup(true);
-        fragment.append(toolGroup);
-      }
-      toolGroup.querySelector(".activity-events").append(savedToolActivity(message));
-      // An unknown outcome may have changed the target; never hide it.
-      if (message.status === "unknown") toolGroup.open = true;
-      updateActivitySummary(toolGroup);
+      activityFeed.appendSaved(fragment, message);
       continue;
     }
-    toolGroup = null;
     const labels = { user: "You", assistant: null };
     const role = Object.hasOwn(labels, message.role) ? message.role : "assistant";
     const article = appendMessage(role, labels[role], message.content, message.html);
@@ -306,8 +299,13 @@ function renderSavedHistory(payload, prepend = false) {
     }
     fragment.append(article);
   }
-  if (prepend) stream.prepend(fragment);
-  else appendTranscriptItem(fragment);
+  if (prepend) {
+    const [last, next] = [fragment.lastElementChild, stream.firstElementChild];
+    stream.prepend(fragment);
+    activityFeed.join(last, next);
+  } else {
+    appendTranscriptItem(fragment);
+  }
   if (payload.before !== null && payload.before !== undefined) {
     const earlier = document.createElement('button');
     earlier.type = 'button';
@@ -327,23 +325,6 @@ function renderSavedHistory(payload, prepend = false) {
   if (restoreFocus) {
     (stream.querySelector(".history-earlier") || stream).focus({ preventScroll: true });
   }
-}
-
-const SAVED_TOOL_TITLES = {
-  succeeded: "Tool finished",
-  failed: "Tool failed",
-  unknown: "Tool outcome unknown",
-  not_completed: "Tool not completed",
-};
-
-function savedToolActivity(message) {
-  const status = Object.hasOwn(SAVED_TOOL_TITLES, message.status) ? message.status : "not_completed";
-  const name = typeof message.tool_name === "string" && message.tool_name ? `: ${message.tool_name}` : "";
-  const content = String(message.content || "");
-  const detail = message.truncated
-    ? `${content}\n[Preview clipped. The full result remains in the saved engagement.]`
-    : content;
-  return createActivityRow(`${SAVED_TOOL_TITLES[status]}${name}`, status !== "succeeded", detail, status === "failed");
 }
 
 function safeJson(value) {
@@ -370,6 +351,7 @@ function dismissWelcome() {
 
 function resetTranscript() {
   stream.replaceChildren();
+  activityFeed.reset();
   queuePanel.attach();
   deferredHistory = null;
   heldActivity = [];
@@ -397,8 +379,7 @@ function syncWelcomeNotices() {
 
 welcomeNotices?.addEventListener("click", () => {
   dismissWelcome();
-  const group = lastTranscriptItem();
-  if (group?.classList.contains("activity-group")) group.open = true;
+  for (const group of stream.querySelectorAll(":scope > .activity-group")) group.open = true;
 });
 
 function messageArticle(kind, label, text, html) {
@@ -417,6 +398,7 @@ function messageArticle(kind, label, text, html) {
 
 function appendMessage(kind, label, text, html) {
   dismissWelcome();
+  activityFeed.foldFinished();
   const article = messageArticle(kind, label, text, html);
   appendTranscriptItem(article);
   return article;
@@ -628,6 +610,7 @@ function completeAssistantMessage(payload) {
 function scrollToLatest() {
   followingLatest = true;
   stream.scrollTop = stream.scrollHeight;
+  latestTop = stream.scrollTop;
 }
 
 function isFollowingLatest() {
@@ -674,96 +657,37 @@ function resetTokenUsage() {
 function appendActivity(text, idle = false, detail = "", failed = false) {
   // A mode picker request can overlap background notices before the first turn.
   if (welcomeShowing() && (!pendingSubmission || pendingSubmission.preserveWelcome)) {
-    heldActivity = [...heldActivity, [text, idle, detail, failed]].slice(-MAX_ACTIVITY_ITEMS);
+    heldActivity = [...heldActivity, [text, idle, detail, failed]].slice(-MAX_HELD_NOTICES);
     syncWelcomeNotices();
     return;
   }
   dismissWelcome();
+  changeActivity(() => activityFeed.addNotice(createNoticeRow(text, idle, detail, failed), idle));
+}
+
+function changeActivity(change) {
   const followLatest = isFollowingLatest();
-  const row = createActivityRow(text, idle, detail, failed);
-  let group = lastTranscriptItem();
-  if (!group || !group.classList.contains("activity-group") || group.classList.contains("saved-activity")) {
-    group = createActivityGroup();
-    appendTranscriptItem(group);
-  }
-  group.querySelector(".activity-events").append(row);
-  trimActivity();
-  updateActivitySummary(group);
-  if (followLatest) {
-    scrollToLatest();
-  }
+  const result = change();
+  if (followLatest) scrollToLatest();
+  return result;
 }
 
-
-function appendToolActivity(type, payload) {
+// Whether the event belonged to a tool call and its row now shows it.
+function showCallEvent(type, payload) {
   if (type === "tool.start") {
-    appendActivity(`Tool requested: ${payload.name}`, false, safeJson(payload.params));
-  } else {
-    appendActivity(
-      `${payload.success ? "Tool finished" : "Tool failed"}: ${payload.name}`,
-      !payload.success,
-      payload.error || payload.output || "",
-      !payload.success,
-    );
+    dismissWelcome();
+    changeActivity(() => activityFeed.start(payload));
+    return true;
   }
-}
-
-// Saved groups belong to the restored transcript, so live trimming skips them.
-function createActivityGroup(saved = false) {
-  const group = document.createElement("details");
-  group.className = saved ? "activity-group saved-activity" : "activity-group";
-  const summary = document.createElement("summary");
-  const events = document.createElement("div");
-  events.className = "activity-events";
-  group.append(summary, events);
-  return group;
-}
-
-// Detail can be target-controlled tool output; it is only ever set as text.
-function createActivityRow(text, idle = false, detail = "", failed = false) {
-  const row = document.createElement("div");
-  row.className = "activity-item";
-  row.dataset.failed = String(failed);
-  row.dataset.attention = String(idle && !failed);
-
-  const dot = document.createElement("span");
-  dot.className = idle ? "dot idle" : "dot";
-  dot.setAttribute("aria-hidden", "true");
-
-  const label = document.createElement("span");
-  label.textContent = text;
-
-  if (detail) {
-    const disclosure = document.createElement("details");
-    disclosure.className = "activity-disclosure";
-    disclosure.open = idle;
-    const summary = document.createElement("summary");
-    summary.className = "activity-title";
-    summary.textContent = text;
-    const body = document.createElement("div");
-    body.className = "activity-detail";
-    body.textContent = detail;
-    disclosure.append(summary, body);
-    row.append(dot, disclosure);
-  } else {
-    row.append(dot, label);
+  if (type === "tool.result") {
+    changeActivity(() => activityFeed.finish(payload));
+    return true;
   }
-  return row;
-}
-
-function updateActivitySummary(group) {
-  const rows = Array.from(group.querySelector(".activity-events").children);
-  const failures = rows.filter((row) => row.dataset.failed === "true").length;
-  const alerts = rows.filter((row) => row.dataset.attention === "true").length;
-  const parts = ["Activity", `${rows.length} ${rows.length === 1 ? "event" : "events"}`];
-  if (failures) {
-    parts.push(`${failures} failed`);
+  if (type === "turn.end") changeActivity(() => activityFeed.endTurn());
+  if (type === "log.info" || type === "log.error") {
+    return changeActivity(() => activityFeed.settleFromLog(type, payload.message));
   }
-  if (alerts) {
-    parts.push(`${alerts} ${alerts === 1 ? "alert" : "alerts"}`);
-  }
-  group.querySelector("summary").textContent = parts.join(" · ");
-  group.classList.toggle("has-issues", failures > 0 || alerts > 0);
+  return false;
 }
 
 function findApproval(approvalId) {
@@ -794,6 +718,7 @@ function disableApprovalActions(row) {
 }
 
 function appendApproval(payload) {
+  activityFeed.awaitApproval(payload.tool);
   const wasViewingInventory = inventoryPanel.view !== "conversation";
   inventoryPanel.showView(workflowUsesCompliancePanel() ? "compliance" : "conversation", false);
   const row = document.createElement("div");
@@ -879,7 +804,12 @@ function resolveApproval(payload, accepted) {
   if (accepted) {
     const label = payload.decision === "deny" ? "Denied" : "Approved";
     title.textContent = `${label}: approval response accepted`;
-    if (!workflowUsesCompliancePanel()) appendActivity(`${label}: approval response accepted`);
+    // The server saves an approve-and-save rule after this event, and that can fail.
+    const detail = `${label} by the operator`;
+    const shown = changeActivity(() => payload.decision === "deny"
+      ? activityFeed.settle("denied", { approval: detail })
+      : activityFeed.approve(detail));
+    if (!shown && !workflowUsesCompliancePanel()) appendActivity(`${label}: approval response accepted`);
   } else {
     title.textContent = "Approval response rejected";
     if (!workflowUsesCompliancePanel()) appendActivity("Approval response rejected", true, payload.detail || "Unknown approval error");
@@ -907,7 +837,9 @@ function cancelApproval(payload) {
   row.remove();
   syncApprovalTray();
   approvalState.textContent = approvalTray.hidden ? idleApprovalState : "Awaiting decision";
-  if (!workflowUsesCompliancePanel()) appendActivity("Approval cancelled", false, payload.detail || "The pending action was cancelled.");
+  const detail = payload.detail || "The pending action was cancelled.";
+  const shown = changeActivity(() => activityFeed.settle("interrupted", { approval: detail }));
+  if (!shown && !workflowUsesCompliancePanel()) appendActivity("Approval cancelled", false, detail);
 }
 
 function setSocketState(label, stateClass = "") {
@@ -1023,20 +955,6 @@ function setMode(modeId, modeName) {
   document.querySelector("#mode-name").textContent = name;
   if (welcomeShowing()) welcomeState.querySelector("#welcome-mode").textContent = name;
   workspaceTitle.textContent = `${name} Workspace`;
-}
-
-function trimActivity() {
-  const rows = stream.querySelectorAll(":scope > .activity-group:not(.saved-activity) > .activity-events > .activity-item");
-  for (let index = 0; index < rows.length - MAX_ACTIVITY_ITEMS; index += 1) {
-    const events = rows[index].parentElement;
-    const group = events.parentElement;
-    rows[index].remove();
-    if (events.children.length) {
-      updateActivitySummary(group);
-    } else {
-      group.remove();
-    }
-  }
 }
 
 function sendSocketEvent(payload) {
@@ -1358,7 +1276,7 @@ function handleSocketEvent(data) {
     inventoryPanel.compliance.handleWorkflowEvent(payload.event_type, detail, conversation);
     if (conversation) {
       if (payload.event_type === "assistant.message") completeAssistantMessage(detail);
-      if (["tool.start", "tool.result"].includes(payload.event_type)) appendToolActivity(payload.event_type, detail);
+      showCallEvent(payload.event_type, detail);
       if (payload.event_type === "log.warning") appendActivity(detail.message, true);
     }
     if (payload.event_type === "tool.result") inventoryPanel.refresh();
@@ -1368,7 +1286,7 @@ function handleSocketEvent(data) {
   }
   if (data.type === "compliance.guide") {
     if (answersTypedCommand(payload)) {
-      inventoryPanel.compliance.guide.show(payload.action, payload.run_prefix, payload.context_id);
+      inventoryPanel.compliance.guide.show(payload.action, payload.run_prefix, payload.context_id, payload.host);
     }
     return;
   }
@@ -1574,7 +1492,10 @@ function handleSocketEvent(data) {
     queuePanel.answered(payload.message_id);
     const workflow = pendingSubmission?.workflow;
     const stopped = pendingSubmission && pendingSubmission.id === payload.message_id && payload.stopped;
-    if (finishSubmission(payload.message_id)) finishAssistantStream();
+    if (finishSubmission(payload.message_id)) {
+      finishAssistantStream();
+      showCallEvent("turn.end", {});
+    }
     if (stopped && !workflow) appendActivity("Run stopped");
     inventoryPanel.refresh();
     scriptsPanel.refresh();
@@ -1602,6 +1523,7 @@ function handleSocketEvent(data) {
   }
 
   if (data.type === "assistant.message") {
+    providerPanel.setPlanLimit(false);
     completeAssistantMessage(payload);
     return;
   }
@@ -1615,6 +1537,7 @@ function handleSocketEvent(data) {
   if (data.type === "turn.end") {
     finishAssistantStream();
     setActiveTool(null);
+    showCallEvent(data.type, payload);
     engineState.textContent = pendingSubmission && pendingSubmission.stopping ? "Stopping…" : idleEngineState;
     return;
   }
@@ -1635,13 +1558,8 @@ function handleSocketEvent(data) {
   }
 
   if (data.type === "tool.start") {
-    appendToolActivity(data.type, payload);
-    return;
-  }
-
-  if (data.type === "tool.pending_approval") {
     setActiveTool(payload.name);
-    appendActivity(`Tool awaiting approval: ${payload.name}`, false);
+    showCallEvent(data.type, payload);
     return;
   }
 
@@ -1672,13 +1590,17 @@ function handleSocketEvent(data) {
 
   if (data.type === "approval.auto") {
     const action = payload.approved ? "Auto-approved" : "Auto-denied";
-    if (!workflowUsesCompliancePanel()) appendActivity(`${action}: ${payload.tool}`, !payload.approved, payload.reason || "");
+    const detail = payload.reason ? `${action}: ${payload.reason}` : action;
+    const shown = changeActivity(() => payload.approved
+      ? activityFeed.approve(detail)
+      : activityFeed.settle("denied_by_rule", { approval: detail }));
+    if (!shown && !workflowUsesCompliancePanel()) appendActivity(`${action}: ${payload.tool}`, !payload.approved, payload.reason || "");
     return;
   }
 
   if (data.type === "tool.result") {
     setActiveTool(null);
-    appendToolActivity(data.type, payload);
+    showCallEvent(data.type, payload);
     inventoryPanel.refresh();
     return;
   }
@@ -1759,12 +1681,13 @@ function handleSocketEvent(data) {
   }
 
   if (data.type === "provider.error") {
+    providerPanel.setPlanLimit(!!payload.detail?.includes(CHATGPT_USAGE_URL));
     appendActivity("Provider error", true, payload.detail);
     return;
   }
 
   if (data.type === "log.info" || data.type === "log.warning" || data.type === "log.error") {
-    appendActivity(payload.message, data.type !== "log.info");
+    if (!showCallEvent(data.type, payload)) appendActivity(payload.message, data.type !== "log.info");
     return;
   }
 
@@ -1780,6 +1703,8 @@ function handleSocketEvent(data) {
 }
 
 function connectSocket() {
+  // The server has one ordered writer. Only complete events reach the panels.
+  let pendingChunks = null;
   const protocol = window.location.protocol === "https:" ? "wss" : "ws";
   const url = `${protocol}://${window.location.host}/ws/console/`;
   try {
@@ -1803,7 +1728,9 @@ function connectSocket() {
   });
 
   socket.addEventListener("close", () => {
+    pendingChunks = null;
     finishAssistantStream();
+    activityFeed.disconnected();
     agentsPanel.setConnected(false);
     sessionReady = false;
     busy = false;
@@ -1825,7 +1752,21 @@ function connectSocket() {
     let data;
     try {
       data = JSON.parse(event.data);
+      if (data?.type === "transport.chunk") {
+        const { id, index, count, data: part } = data.payload;
+        if (typeof id !== "string" || !id || !Number.isSafeInteger(count) || count < 2 ||
+            typeof part !== "string" || !part) throw new Error("Invalid event chunk");
+        if (index === 0) pendingChunks = { id, count, parts: [] };
+        if (pendingChunks?.id !== id || count !== pendingChunks.count || index !== pendingChunks.parts.length) {
+          throw new Error("Out-of-order event chunk");
+        }
+        pendingChunks.parts.push(part);
+        if (pendingChunks.parts.length < count) return;
+        data = JSON.parse(pendingChunks.parts.join(""));
+      }
+      pendingChunks = null;
     } catch (_error) {
+      pendingChunks = null;
       appendActivity("Malformed WebSocket event", true);
       return;
     }
@@ -1881,7 +1822,9 @@ new ResizeObserver(refreshTabLayout).observe(workspaceTabs);
 window.addEventListener("resize", resizeInput);
 resizeInput();
 stream.addEventListener("scroll", () => {
-  followingLatest = isFollowingLatest();
+  // The event for scrollToLatest() comes a frame late, when a resize may have opened
+  // a gap below. Any other position is one the reader chose.
+  followingLatest = isFollowingLatest() || (followingLatest && stream.scrollTop === latestTop);
 });
 // A taller draft or a shorter window can move the bottom without a scroll event.
 new ResizeObserver(() => {

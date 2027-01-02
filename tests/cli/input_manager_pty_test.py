@@ -10,6 +10,10 @@ from prompt_toolkit.application import create_app_session
 from prompt_toolkit.output import DummyOutput
 
 from kerkov.cli.input_manager import InputManager
+from kerkov.cli.tool_approval_helper import ToolApprovalCliHelper
+from kerkov.core.cancellable_task import InterruptedByUser, run_interruptible
+from kerkov.core.session.approval_mode_manager import ApprovalMode
+from kerkov.tools.ansible_tool import AnsibleTool
 
 
 @unittest.skipUnless(os.name == "posix", "requires a POSIX pseudo-terminal")
@@ -160,3 +164,63 @@ class RawModePTYTest(unittest.TestCase):
 
     def test_turn_started_and_ended_under_an_approval_leaves_the_tty_alone(self):
         asyncio.run(self._hold_under_open_prompt(finish_turn_first=True))
+
+    async def _workflow_approval(self, answer: bytes, *, reason: bytes = b""):
+        manager = self.manager
+        helper = ToolApprovalCliHelper(manager)
+
+        async def approve():
+            result = await helper.get_tool_usage_approval(
+                AnsibleTool(), {"playbook": "approved.yml"}, ApprovalMode.STRICT
+            )
+            self.assertTrue(manager.is_watching_for_interrupt)
+            return result
+
+        manager.hold_raw_mode()
+        prompt = asyncio.create_task(run_interruptible(approve(), manager))
+        try:
+            await self._wait_for_prompt()
+            self.assertFalse(manager.is_watching_for_interrupt)
+            self._assert_prompt_mode()
+            app = manager._transient_session.app
+            choice = app.future
+            os.write(self.master, answer)
+            if reason:
+                async with asyncio.timeout(5):
+                    while not app.is_running or app.future is choice:
+                        await asyncio.sleep(0.01)
+                self.assertFalse(manager.is_watching_for_interrupt)
+                os.write(self.master, reason)
+            return await asyncio.wait_for(prompt, timeout=5.0)
+        finally:
+            prompt.cancel()
+            await asyncio.gather(prompt, return_exceptions=True)
+            manager.stop_watching_for_interrupt()
+            manager.release_raw_mode()
+            self._assert_terminal_settings(self.original)
+
+    def test_workflow_approval_reads_the_first_answer_without_a_competing_watcher(self):
+        # A terminal may reply to prompt_toolkit's cursor report request first.
+        result = asyncio.run(self._workflow_approval(b"\x1b[39;1R1\r"))
+        self.assertTrue(result.approved)
+
+    def test_workflow_approval_still_handles_escape(self):
+        with self.assertRaises(InterruptedByUser):
+            asyncio.run(self._workflow_approval(b"\x1b"))
+        self.assertTrue(self.manager.interrupt_requested.is_set())
+
+    def test_workflow_approval_still_handles_ctrl_c(self):
+        with self.assertRaises(InterruptedByUser):
+            asyncio.run(self._workflow_approval(b"\x03"))
+        self.assertTrue(self.manager.interrupt_requested.is_set())
+
+    def test_escape_skips_the_reason_without_reversing_the_denial(self):
+        result = asyncio.run(self._workflow_approval(b"2\r", reason=b"draft\x1b"))
+        self.assertFalse(result.approved)
+        self.assertIsNone(result.user_message)
+        self.assertFalse(self.manager.interrupt_requested.is_set())
+
+    def test_ctrl_c_still_interrupts_the_optional_reason(self):
+        with self.assertRaises(InterruptedByUser):
+            asyncio.run(self._workflow_approval(b"2\r", reason=b"\x03"))
+        self.assertTrue(self.manager.interrupt_requested.is_set())

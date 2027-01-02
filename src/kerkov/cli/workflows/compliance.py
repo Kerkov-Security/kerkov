@@ -8,10 +8,19 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from pydantic import ValidationError
 from rich.markup import escape
+from rich.text import Text
 
-from kerkov.cli.workflows.render import SHORT_ID, run_view, runs_table
+from kerkov.cli.workflows.render import run_view, runs_table, scan_endpoint
 from kerkov.core.cancellable_task import InterruptedByUser, run_interruptible
 from kerkov.core.compliance.baselines import builtin_baselines
+from kerkov.core.compliance.community_fixes import (
+    CommunityFixStore,
+    community_fix_catalog,
+)
+from kerkov.core.compliance.profile_sources import COMMIT_PATTERN, profile_catalog
+from kerkov.core.compliance.projects import ProfileProjects
+from kerkov.core.compliance.recommendation import BENCHMARKS, profile_goal
+from kerkov.core.compliance.scap_catalog import scap_catalog, scap_preset
 from kerkov.core.compliance.workflows import WorkflowRequest, WorkflowStore
 from kerkov.core.conversation_engine import OutputSink
 from kerkov.core.knowledge_base.models import (
@@ -21,8 +30,10 @@ from kerkov.core.knowledge_base.models import (
 )
 from kerkov.core.knowledge_base.ssh_access import project_ssh_access
 from kerkov.core.logging.logger_factory import get_logger
+from kerkov.core.process.ansi_strip import strip_ansi
 from kerkov.core.run_workspace import get_current_workspace
 from kerkov.core.workflows.compliance import ComplianceRun, merge_history
+from kerkov.core.workflows.compliance_plan import is_community_plan, run_community_plan
 from kerkov.core.workflows.context import WorkflowContext, WorkflowObserver
 from kerkov.core.workflows.registry import WorkflowDefinition, mode_mismatch_notice
 
@@ -31,12 +42,17 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 USAGE = (
-    "Use /workflow compliance runs, show <run-id>, assess, preview, "
-    "apply <run-id>, reassess <run-id> or restart [run-id]."
+    "Use /assess, /assess fix, /assess review, /assess restart or "
+    "/workflow compliance runs, preview, apply or reassess. "
+    "Pick a host from the list or supply its address and port."
 )
 MIN_PREFIX = 6
 CUSTOM = "custom"
 MANUAL = "manual"
+_NO_HOST = (
+    "No IP or domain asset is recorded. Use /asset add ip <address> "
+    "or /asset add domain <name>, then /assess."
+)
 
 
 class SetupCancelled(Exception):
@@ -106,6 +122,11 @@ def apply_request(record: Dict[str, Any]) -> WorkflowRequest:
             f"{record.get('status')}. Preview again first."
         )
     data = copy.deepcopy(record["request"])
+    if data.get("scap_fixes_of") and not _reviewed_selection(record):
+        raise ValueError(
+            "Select individual checks and preview them first with "
+            f"/workflow compliance preview {scan_endpoint(record['request'], include_default=True)}."
+        )
     data.update(action="apply", preview_id=record["id"], assessment_of=None)
     if data.get("remediation"):
         data["remediation"]["check"] = False
@@ -130,27 +151,58 @@ def reassess_request(record: Dict[str, Any]) -> WorkflowRequest:
         community_fix_id=None,
         scap_fixes_of=None,
         scap_rule_ids=None,
+        scap_selection=None,
     )
     return validated(data)
 
 
 async def _choose(
-    cli: "KerkovCLI", message: str, options: List[tuple], default: Optional[str] = None
+    cli: "KerkovCLI",
+    message: str,
+    options: List[tuple],
+    default: Optional[str] = None,
+    *,
+    filter_hint: Optional[str] = None,
+    initial_count: Optional[int] = None,
 ) -> str:
-    selected = await cli.input_manager.choose(message, options, default=default)
+    selected = await cli.input_manager.choose(
+        message,
+        options,
+        default=default,
+        filter_hint=filter_hint,
+        initial_count=initial_count,
+    )
     if selected is None:
         raise SetupCancelled()
     return selected
 
 
-def _restartable(record: Dict[str, Any]) -> bool:
+def _has_snapshot(record: Dict[str, Any]) -> bool:
     plan = record.get("plan")
     return bool(
-        record["request"]["action"] == "assess"
-        and not record.get("persistence_error")
+        not record.get("persistence_error")
         and isinstance(plan, dict)
         and plan.get("profile")
         and plan.get("files")
+    )
+
+
+def _restartable(record: Dict[str, Any]) -> bool:
+    return record["request"]["action"] == "assess" and _has_snapshot(record)
+
+
+def _automatic_source(record: Dict[str, Any]) -> bool:
+    if record["status"] != "attention" or record.get("persistence_error"):
+        return False
+    if _restartable(record):
+        report = record.get("after") or record.get("before") or {}
+        return report.get("has_automatic_candidates") is not False
+    return bool(
+        record["request"]["action"] == "apply"
+        and record.get("after")
+        and isinstance(record.get("scap_followup"), list)
+        and record.get("scap_followup")
+        and _can_preview_scap(record)
     )
 
 
@@ -166,27 +218,145 @@ async def restart_request(cli: "KerkovCLI", token: Optional[str]) -> WorkflowReq
             )
         return reassess_request(record)
 
-    records = await asyncio.to_thread(WorkflowStore(workspace).list)
+    return reassess_request(await _pick_run(cli, workspace, "restart"))
+
+
+_PICKER_TITLES = {
+    "show": "Review checks and evidence",
+    "restart": "Restart assessment",
+    "reassess": "Recheck a host without applying fixes",
+    "fix": "Automatic fixes · choose a scan to preview, apply and verify",
+    "preview": "Choose results to preview fixes",
+    "apply": "Choose a saved preview to review before applying",
+}
+
+
+async def _supports_action(
+    cli: "KerkovCLI", action: str, record: Dict[str, Any]
+) -> bool:
+    if action == "show":
+        return True
+    if not _has_snapshot(record):
+        return False
+    if action == "restart":
+        return _restartable(record)
+    if action == "reassess":
+        return True
+    if action == "apply":
+        request = record["request"]
+        if record["status"] != "previewed" or request["action"] != "preview":
+            return False
+        if request.get("scap_fixes_of"):
+            return _reviewed_selection(record)
+        return bool(
+            record["plan"].get("remediation")
+            and (not request.get("community_fix_id") or _reviewed_role(record))
+        )
+    if action == "fix":
+        if not _automatic_source(record):
+            return False
+    elif action == "preview" and _after_prerequisites(record):
+        return True
+    return bool(_can_preview_scap(record) or await _assessment_role(cli, record))
+
+
+def _run_option(record: Dict[str, Any], *, automatic: bool = False) -> str:
+    request = record["request"]
+    endpoint = scan_endpoint(request, include_default=True)
+    stamp = record["created_at"][:19].replace("T", " ")
+    status = "interrupted" if record["status"] == "running" else record["status"]
+    action = {"assess": "Scan", "preview": "Preview", "apply": "Apply"}[
+        request["action"]
+    ]
+    selection = request.get("scap_rule_ids") or []
+    if automatic and request["action"] == "apply":
+        count = len(record["scap_followup"])
+        noun = "fix" if count == 1 else "fixes"
+        action = f"Rescan ({count} new automatic {noun})"
+    elif selection:
+        action += f" ({len(selection)} selected)"
+    elif request.get("community_fix_id"):
+        action += " (whole role)"
+    report = record.get("after") or record.get("before") or {}
+    failures = report.get("counts", {}).get("failed")
+    if status == "attention":
+        status = f"{failures} failed" if failures else "needs review"
+    elif status == "previewed":
+        status = "ready"
+    label = f"{endpoint} · {record['label']} · {action} · {status} · {stamp} UTC"
+    return " ".join(strip_ansi(label).split())
+
+
+async def _pick_run(
+    cli: "KerkovCLI", workspace: Path, action: str, host: Optional[str] = None
+) -> Dict[str, Any]:
+    """Select saved evidence without using a host as authority to run a plan."""
+    store = WorkflowStore(workspace)
+    records = await asyncio.to_thread(store.list)
+    superseded = {
+        row["request"].get("scap_fixes_of")
+        for row in records
+        if action == "fix"
+        and row["request"]["action"] == "apply"
+        and row["status"] in {"attention", "verified"}
+        and row.get("after")
+    }
     choices = {}
     options = []
     for record in records:
-        if not _restartable(record):
+        if record["id"] in superseded:
             continue
-        run_id = record["id"]
-        choices[run_id] = record
-        scan = record["request"]["scan"]
-        status = "interrupted" if record["status"] == "running" else record["status"]
-        label = (
-            f"{scan['host']}:{scan.get('port', 22)} · {record['label']} · "
-            f"{status} · {run_id[:SHORT_ID]}"
-        )
-        options.append((run_id, label))
+        request = record["request"]
+        if host is not None and host.casefold() not in {
+            request["scan"]["host"].casefold(),
+            scan_endpoint(request, include_default=True).casefold(),
+        }:
+            continue
+        if not await _supports_action(cli, action, record):
+            continue
+        choices[record["id"]] = record
+        options.append((record["id"], _run_option(record, automatic=action == "fix")))
     if not options:
-        raise ValueError(
-            "No recent assessment has a saved profile. Start one with /assess."
-        )
-    selected = await _choose(cli, "Restart assessment", options)
-    return reassess_request(choices[selected])
+        if action == "apply":
+            raise ValueError("No matching preview is ready. Preview fixes first.")
+        if action == "fix":
+            raise ValueError(
+                "No matching assessment supports automatic fixes. Run /assess to "
+                "scan a host or /assess review to inspect saved checks."
+            )
+        raise ValueError("No matching results in this engagement. Start with /assess.")
+    selected = await _choose(
+        cli,
+        _PICKER_TITLES[action],
+        options,
+        filter_hint="Filter by host, port or profile",
+    )
+    if get_current_workspace() != workspace:
+        raise ValueError("The engagement changed. Choose a host again.")
+    record = choices[selected]
+    if await asyncio.to_thread(store.load, selected) != record:
+        raise ValueError("Saved results changed. Choose a host again.")
+    return record
+
+
+def _legacy_id(action: str, token: Optional[str]) -> bool:
+    # Preserve previously printed commands. The new fix command only takes hosts.
+    return bool(action != "fix" and token and re.fullmatch(r"[a-f0-9A-F]{6,32}", token))
+
+
+async def _saved_run(
+    cli: "KerkovCLI", action: str, token: Optional[str]
+) -> Dict[str, Any]:
+    workspace = engagement_workspace()
+    if token is not None and _legacy_id(action, token):
+        # A short hexadecimal DNS name can also look like a legacy run prefix.
+        records = await asyncio.to_thread(WorkflowStore(workspace).list)
+        if any(
+            r["request"]["scan"]["host"].casefold() == token.casefold() for r in records
+        ):
+            raise ValueError("Include the SSH port to disambiguate this host.")
+        return await asyncio.to_thread(load_run, workspace, token)
+    return await _pick_run(cli, workspace, action, token)
 
 
 async def _text(
@@ -211,41 +381,147 @@ def _host_label(row: LedgerEntry) -> str:
     return f"#{row.id} {entry.get('value')}{name} ({row.section.value[:-1]})"
 
 
+def _prepared_profiles(root: Path) -> Dict[str, Dict[str, Any]]:
+    projects = {item["url"]: item for item in ProfileProjects(root).list()}
+    return {
+        entry["id"]: {**projects[entry["url"]], "name": entry["name"]}
+        for entry in profile_catalog()
+        if entry["url"] in projects
+        and COMMIT_PATTERN.fullmatch(str(projects[entry["url"]].get("commit")))
+    }
+
+
+def _verified_project(root: Path, project: Dict[str, Any]) -> str:
+    current = ProfileProjects(root).get(project["url"], verify=True)
+    if (
+        not current
+        or current["profile"] != project["profile"]
+        or current.get("commit") != project["commit"]
+    ):
+        raise ValueError("The prepared profile changed. Choose it again with /assess.")
+    return str(current["profile"])
+
+
+async def _choose_benchmark(cli: "KerkovCLI", profiles: list[tuple[str, str]]) -> str:
+    """Offer short menus while keeping direct profile search one keystroke away."""
+    menu = {**BENCHMARKS, "other": "Other profiles"}
+    while True:
+        choice = await _choose(
+            cli,
+            "Benchmark",
+            [*menu.items(), *profiles],
+            filter_hint="Choose below or search all profiles",
+            initial_count=len(menu),
+        )
+        if choice not in menu:
+            return choice
+        matches = []
+        for key, label in profiles:
+            goal = profile_goal(key)
+            if choice == goal or (choice == "other" and goal not in BENCHMARKS):
+                matches.append((key, label))
+        selected = await _choose(
+            cli,
+            f"{menu[choice]} · choose a profile",
+            [*matches, ("back", "‹ Back to benchmarks")],
+            filter_hint="Filter by OS or profile",
+        )
+        if selected == "back":
+            continue
+        if selected not in dict(matches):
+            raise ValueError("The selected profile is unavailable. Run /assess again.")
+        return selected
+
+
+async def _choose_profile(
+    cli: "KerkovCLI", action: str
+) -> tuple[Optional[dict], Optional[dict], Optional[str]]:
+    baselines = builtin_baselines()
+    profiles = [(b["id"], f"{b['name']} — {b['platform']}") for b in baselines]
+    presets = {}
+    prepared = {}
+    root = getattr(cli.config, "compliance_projects_dir", None)
+    if action == "assess":
+        by_platform = sorted(
+            scap_catalog(),
+            key=lambda item: (
+                item["openscap"]["distribution"],
+                int(item["openscap"]["version"].partition(".")[0]),
+                item["name"],
+            ),
+        )
+        presets = {item["id"]: item for item in by_platform}
+        profiles.extend(
+            (
+                key,
+                f"{item['name']} — OpenSCAP · SSG {item['release'].partition('-')[0]}",
+            )
+            for key, item in presets.items()
+        )
+        if root:
+            try:
+                prepared = await asyncio.to_thread(_prepared_profiles, Path(root))
+            except OSError:
+                cli.console.print("Could not list prepared Cinc profiles.")
+            profiles.extend(
+                (key, f"{item['name']} — prepared Cinc · {item['commit'][:12]}")
+                for key, item in prepared.items()
+            )
+    profiles.append((CUSTOM, "Existing profile project (enter a path)"))
+    if action == "assess":
+        choice = await _choose_benchmark(cli, profiles)
+    else:
+        choice = await _choose(
+            cli, "Baseline", profiles, filter_hint="Filter by OS or benchmark"
+        )
+    baseline = next((b for b in baselines if b["id"] == choice), None)
+    preset = presets.get(choice)
+    if preset:
+        cli.console.print(
+            Text(
+                f"{preset['platform']} · {preset['filename']} · {preset['url']}\n"
+                f"{preset['openscap']['profile_id']}\n"
+                f"{preset.get('coverage', preset['description'])}\n"
+                "Requires Ansible on the controller and Python and OpenSCAP on "
+                "the host. Fix previews require root or noninteractive sudo."
+            )
+        )
+    project = None
+    if root and choice in prepared:
+        project = await asyncio.to_thread(
+            _verified_project, Path(root), prepared[choice]
+        )
+    return baseline, preset, project
+
+
 async def collect_request(cli: "KerkovCLI", action: str) -> WorkflowRequest:
     """Prompt for one assess or preview request, prefilled from the ledger."""
     ledger = cli.get_resource_ledger()
     if ledger is None:
-        raise ValueError(
-            "Record the host first with /asset add ip <address> (or a domain); "
-            "compliance runs against a recorded asset."
-        )
+        raise ValueError(_NO_HOST)
     rows = await ledger.list(sections=(*RESOURCE_SECTIONS, LedgerSection.CREDENTIALS))
     hosts = [
         row
         for row in rows
-        if row.section in RESOURCE_SECTIONS
+        if row.id is not None
+        and row.section in RESOURCE_SECTIONS
         and row.entry.get("kind") in {"ip", "domain"}
     ]
     if not hosts:
-        raise ValueError(
-            "No ip or domain asset is recorded. Add one with /asset add ip <address>."
+        raise ValueError(_NO_HOST)
+    host_id = int(
+        await _choose(
+            cli,
+            "Host to assess",
+            [(str(row.id), _host_label(row)) for row in hosts],
+            filter_hint="Filter by name or address",
         )
-    host_id = await _choose(
-        cli, "Host to assess", [(str(row.id), _host_label(row)) for row in hosts]
     )
-    host = next(row for row in hosts if str(row.id) == host_id)
-
-    baselines = builtin_baselines()
-    baseline_id = await _choose(
-        cli,
-        "Baseline",
-        [(b["id"], f"{b['name']} — {b['platform']}") for b in baselines]
-        + [(CUSTOM, "Existing profile project (enter a path)")],
-    )
-    baseline = next((b for b in baselines if b["id"] == baseline_id), None)
+    host = next(row for row in hosts if row.id == host_id)
+    baseline, preset, project = await _choose_profile(cli, action)
 
     prefill: Dict[str, Any] = {}
-    access = project_ssh_access(rows, host.id) or {}
+    access = project_ssh_access(rows, host_id) or {}
     candidates = access.get("candidates", [])
     if candidates:
         options = [
@@ -293,22 +569,21 @@ async def collect_request(cli: "KerkovCLI", action: str) -> WorkflowRequest:
     remediation = None
     if baseline:
         scan["profile"] = baseline["profile"]
+    elif preset:
+        scan["profile"] = preset["filename"]
+        if "sha256" in preset["openscap"]:
+            scan["openscap"] = preset["openscap"]
     else:
-        scan["profile"] = await _text(cli, "Profile project directory")
+        scan["profile"] = project or await _text(cli, "Profile project directory")
         inputs = await _text(cli, "Inputs file (optional)", required=False)
         if inputs:
             scan["inputs_file"] = inputs
 
-    bootstrap = False
-    if action != "assess":
-        bootstrap = (
-            await _choose(
-                cli,
-                "Install Python 3 on the target first if it is missing?",
-                [("no", "No"), ("yes", "Yes (Debian, Ubuntu or Alpine)")],
-                default="no",
-            )
-            == "yes"
+    if action == "preview":
+        cli.console.print(
+            "[dim]Preview checks for Python 3 without installing it. "
+            "Apply can install missing Python 3 on supported hosts. "
+            "Tool approvals still apply.[/dim]"
         )
         if not baseline:
             profile = await _text(cli, "Saved Ansible profile")
@@ -322,19 +597,20 @@ async def collect_request(cli: "KerkovCLI", action: str) -> WorkflowRequest:
                 "profile": profile,
                 "playbook": playbook,
                 "limit": alias,
-                "check": action == "preview",
-                "bootstrap_python": bootstrap,
+                "check": True,
+                "bootstrap_python": True,
                 "vars_files": [vars_file] if vars_file else [],
             }
 
     return validated(
         {
             "action": action,
-            "resource_id": host.id,
+            "resource_id": host_id,
             "baseline_id": baseline["id"] if baseline else None,
+            "scap_preset_id": preset["id"] if preset else None,
             "scan": scan,
             "remediation": remediation,
-            "bootstrap_python": bootstrap,
+            "bootstrap_python": action == "preview",
         }
     )
 
@@ -355,8 +631,12 @@ def build_context(cli: "KerkovCLI") -> WorkflowContext:
 
 
 async def start_run(
-    cli: "KerkovCLI", definition: WorkflowDefinition, request: WorkflowRequest
-) -> None:
+    cli: "KerkovCLI",
+    definition: WorkflowDefinition,
+    request: WorkflowRequest,
+    *,
+    continuing: bool = False,
+) -> Dict[str, Any]:
     """Prepare, execute and record one gated run, then show its outcome."""
     run = ComplianceRun(build_context(cli), request)
     try:
@@ -364,7 +644,17 @@ async def start_run(
         # The engine only watches for Escape/Ctrl-C inside its turn; without the
         # watcher here, Ctrl-C during readiness would exit the whole CLI.
         await run_interruptible(run.prepare(), cli.input_manager)
-        if not run.saved_evidence_preview:
+        if is_community_plan(run):
+            async with cli.terminal_turn():
+                # End the terminal turn even when Stop interrupts a pending tool row.
+                run.output.start_turn()
+                try:
+                    await run_community_plan(
+                        run, cli.engine, cli.tools, cli.input_manager
+                    )
+                finally:
+                    run.output.end_turn()
+        elif not run.saved_evidence_preview:
             await cli.run_workflow_turn(
                 run.plan_message(),
                 approval=run,
@@ -397,22 +687,457 @@ async def start_run(
         cli.input_manager.reset_interrupt()
     if run.fell_short:
         cli._hold_queued_messages()
-    cli.console.print(run_view(run.projection()))
-    if run.record["status"] == "previewed":
-        cli.console.print(
-            "[dim]Review the outcomes above, then apply exactly this plan with "
-            f"/workflow compliance apply {run.record['id'][:SHORT_ID]}.[/dim]"
-        )
-    elif (
-        run.record["status"] in {"failed", "blocked", "interrupted", "incomplete"}
-        and request.action == "assess"
+    record = run.projection()
+    if continuing and record["status"] == "previewed":
+        cli.console.print(run_view(record, compact=True))
+    else:
+        await _show_run(cli, record)
+    return record
+
+
+def _catalog_role(**match: object) -> Optional[dict]:
+    for role in community_fix_catalog():
+        if role["scope"] == "Whole role" and all(
+            role[key] == value for key, value in match.items()
+        ):
+            return role
+    return None
+
+
+async def _assessment_role(cli: "KerkovCLI", record: Dict[str, Any]) -> Optional[dict]:
+    if record["status"] != "attention" or not _restartable(record):
+        return None
+    request = WorkflowRequest.model_validate(record["request"])
+    scan = request.scan
+    plan = record["plan"]
+    source = (plan.get("profile_bundle") or {}).get("source") or {}
+    evidence = record.get("after") or record.get("before") or {}
+    root = getattr(cli.config, "compliance_projects_dir", None)
+    if not (
+        root
+        and not (request.baseline_id or plan.get("baseline") or request.custom_profile)
+        and not (request.remediation or scan.openscap or request.scap_preset_id)
+        and (scan.user == "root" or scan.sudo)
+        and source.get("verification") == "cache-verified"
+        and evidence.get("engine") == "cinc"
+        and evidence.get("status") == "completed"
+        and evidence.get("evidence_status") == "scanned"
+        and evidence.get("profile_error_count") == 0
+        and evidence.get("counts", {}).get("failed")
+        and evidence.get("target")
+        == {"host": scan.host, "user": scan.user, "port": scan.port}
+        and evidence.get("sudo") == scan.sudo
+        and request.signature() == record.get("signature")
     ):
-        if _restartable(run.record):
-            cli.console.print(
-                f"[bold]Restart assessment[/bold]  /assess restart {run.record['id'][:SHORT_ID]}"
+        return None
+
+    def resolve() -> Optional[dict]:
+        role = _catalog_role(profile_url=source.get("url"))
+        if not role:
+            return None
+        try:
+            return CommunityFixStore(Path(root)).resolve_role(
+                role["id"], role["profile_url"]
             )
+        except (OSError, ValueError):
+            return None
+
+    return await asyncio.to_thread(resolve)
+
+
+def _role_notice(cli: "KerkovCLI", role: dict) -> None:
+    cli.console.print(
+        Text.assemble(
+            (
+                f"Whole role · {role['name']} · {role['publisher']} {role['version']}\n",
+                "bold yellow",
+            ),
+            f"{role['url']} · revision {role['revision']}\n",
+            "The role can change settings beyond failed checks and interrupt access. "
+            "Even a check-mode preview can make changes. Tool approvals still apply.\n",
+            role["note"],
+        )
+    )
+
+
+def _reviewed_role(record: Dict[str, Any]) -> Optional[dict]:
+    plan = record["plan"]
+    reviewed = plan.get("community_fix") or {}
+    files = plan["files"]
+    result = record.get("remediation") or {}
+    if not (
+        reviewed.get("id") == record["request"]["community_fix_id"]
+        and result.get("success") is True
+        and result.get("check") is True
+        and files.get("playbook")
+        and result.get("playbook_sha256") == files["playbook"]
+        and reviewed.get("playbook_sha256")
+        == files.get("source_playbook", files["playbook"])
+    ):
+        return None
+    return _catalog_role(
+        id=reviewed["id"],
+        revision=reviewed.get("revision"),
+        profile_url=reviewed.get("profile_url"),
+    )
+
+
+def _can_preview_scap(record: Dict[str, Any]) -> bool:
+    request = record["request"]
+    scan = request["scan"]
+    preset = scap_preset(request.get("scap_preset_id"))
+    if not (
+        preset
+        and _has_snapshot(record)
+        and scan.get("profile") == preset.filename
+        and preset.matches_settings(scan.get("openscap"))
+        and (
+            not preset.latest
+            or (record["plan"].get("scap_source") or {}).get("datastream_sha256")
+            == scan["openscap"]["sha256"]
+        )
+        and (scan.get("user") == "root" or scan.get("sudo"))
+    ):
+        return False
+    if record["status"] == "previewed":
+        return bool(
+            request["action"] == "preview"
+            and request.get("scap_fixes_of")
+            and (record["plan"].get("scap_fixes") or {}).get("available")
+        )
+    report = record.get("after") or record.get("before") or {}
+    return bool(
+        record["status"] == "attention"
+        and request["action"] in {"assess", "apply"}
+        and report.get("engine") == "openscap"
+        and report.get("evidence_status") == "scanned"
+        and report.get("xccdf_counts", {}).get("fail")
+    )
+
+
+def _reviewed_selection(record: Dict[str, Any]) -> bool:
+    selected = record["request"].get("scap_rule_ids") or []
+    fixes = (record.get("plan") or {}).get("scap_fixes") or {}
+    return bool(
+        record["status"] == "previewed"
+        and selected
+        and _can_preview_scap(record)
+        and sorted(selected) == fixes.get("selected")
+        and set(selected) <= {item["id"] for item in fixes["available"]}
+        and record["plan"].get("remediation")
+    )
+
+
+def _after_prerequisites(record: Dict[str, Any]) -> bool:
+    result = record.get("remediation") or {}
+    if not (
+        record["status"] == "attention"
+        and record["request"]["action"] == "apply"
+        and result.get("prerequisites_only")
+        and result.get("success")
+        and _has_snapshot(record)
+        and record.get("after")
+    ):
+        return False
+    request = WorkflowRequest.model_validate(record["request"])
+    scan = request.scan
+    if (
+        scan.openscap
+        or not request.preview_id
+        or request.signature() != record.get("signature")
+        or record["after"].get("target")
+        != {"host": scan.host, "user": scan.user, "port": scan.port}
+        or record["after"].get("sudo") != scan.sudo
+    ):
+        return False
+    params = request.remediation
+    if not params:
+        return bool(
+            request.baseline_id
+            or (request.community_fix_id and request.community_fixes_of)
+        )
+    return bool(
+        params.profile
+        and params.playbook
+        and params.playbook.isidentifier()
+        and params.limit.isidentifier()
+        and params.limit not in {"all", "ungrouped"}
+        and not params.inventory
+        and not params.template
+        and params.action == "run"
+    )
+
+
+async def _choose_fixes(cli: "KerkovCLI", available: List[dict]) -> List[str]:
+    selected: set[int] = set()
+    while True:
+        options = []
+        if selected:
+            options.append(("preview", f"Preview selected fixes ({len(selected)})"))
+        for index, fix in enumerate(available):
+            mark = "✓" if index in selected else "○"
+            label = " ".join(strip_ansi(f"{fix['title']} · {fix['id']}").split())
+            options.append((str(index), f"{mark} {label}"))
+        choice = await _choose(
+            cli,
+            "Toggle failed checks to preview",
+            options,
+            filter_hint="Filter by title or rule ID",
+        )
+        if choice == "preview" and selected:
+            return [available[i]["id"] for i in sorted(selected)]
+        index = int(choice)
+        if index in selected:
+            selected.remove(index)
         else:
-            cli.console.print("[bold]Start a new assessment[/bold]  /assess")
+            selected.add(index)
+
+
+async def _preview_saved(
+    cli: "KerkovCLI",
+    definition: WorkflowDefinition,
+    token: Optional[str],
+    *,
+    automatic: bool = False,
+) -> Optional[WorkflowRequest]:
+    record = await _saved_run(cli, "fix" if automatic else "preview", token)
+    if automatic and not _automatic_source(record):
+        raise ValueError(
+            "Automatic fixes require a completed assessment with failed checks. Run /assess first."
+        )
+    if _after_prerequisites(record):
+        # Reuse the operator's request, never generated inventory or playbook paths.
+        data = copy.deepcopy(record["request"])
+        data.update(action="preview", preview_id=None)
+        if data.get("remediation"):
+            data["remediation"]["check"] = True
+        return validated(data)
+    role = await _assessment_role(cli, record)
+    if role:
+        if automatic:
+            _role_notice(cli, role)
+            choice = await _choose(
+                cli,
+                "Apply the whole role after preview?",
+                [
+                    ("cancel", "Cancel and review checks"),
+                    (
+                        "fix",
+                        "Automatic fixes · preview, apply the whole role and verify",
+                    ),
+                ],
+            )
+            if choice != "fix":
+                raise SetupCancelled()
+        request = record["request"]
+        return validated(
+            {
+                "action": "preview",
+                "resource_id": request["resource_id"],
+                "scan": request["scan"],
+                "community_fixes_of": record["id"],
+                "community_fix_id": role["id"],
+            }
+        )
+    if not _can_preview_scap(record):
+        if (record.get("plan") or {}).get("profile_bundle") and not record["request"][
+            "scan"
+        ].get("openscap"):
+            raise ValueError(
+                "Review the Cinc findings manually. Preview requires failed checks on a "
+                "cache-verified profile, root or sudo, and an imported matching role."
+            )
+        raise ValueError(
+            "Choose a saved OpenSCAP catalog assessment with failed checks and "
+            "root or sudo access, a preview with available fixes, or a verified "
+            "prerequisite installation."
+        )
+    request = record["request"]
+    settings = {
+        "action": "preview",
+        "resource_id": request["resource_id"],
+        "scan": request["scan"],
+        "scap_preset_id": request["scap_preset_id"],
+        "scap_fixes_of": (
+            record["id"]
+            if record["status"] == "attention"
+            else request["scap_fixes_of"]
+        ),
+    }
+    if automatic:
+        return validated({**settings, "scap_selection": "automatic"})
+    if record["status"] == "attention":
+        # Ask the shared planner which failures have eligible pinned tasks. This
+        # evidence-only preview cannot be applied without a separate selection.
+        record = await start_run(cli, definition, validated(settings))
+        if not _can_preview_scap(record) or record["status"] != "previewed":
+            return None
+    available = record["plan"]["scap_fixes"]["available"]
+    selected = await _choose_fixes(cli, available)
+    return validated({**settings, "scap_rule_ids": selected})
+
+
+async def _automatic_fixes(
+    cli: "KerkovCLI", definition: WorkflowDefinition, token: Optional[str]
+) -> None:
+    workspace = engagement_workspace()
+    request = await _preview_saved(cli, definition, token, automatic=True)
+    if request is None:
+        return
+    cli.console.print(
+        "Automatic fixes will preview, apply and verify. Tool approvals still apply."
+    )
+    preview = await start_run(cli, definition, request, continuing=True)
+    if preview["status"] != "previewed" or not _has_snapshot(preview):
+        return
+    queue = cli.message_queue
+    if (
+        cli.input_manager.interrupt_requested.is_set()
+        or get_current_workspace() != workspace
+        or (queue is not None and queue.entries)
+    ):
+        cli.console.print(
+            "Automatic fixes stopped. Review the saved preview to continue manually."
+        )
+        return
+    if request.community_fix_id:
+        if not _reviewed_role(preview):
+            raise ValueError(
+                "The whole-role preview could not be verified. Review the saved result."
+            )
+    else:
+        fixes = preview["plan"].get("scap_fixes") or {}
+        eligible = sorted(
+            fix["id"]
+            for fix in fixes.get("available", [])
+            if fix.get("automatic") is True
+        )
+        if not eligible:
+            cli.console.print("No automatic fixes are available. No changes were made.")
+            if fixes.get("available"):
+                cli.console.print(
+                    _next_command(
+                        "Choose individual fixes",
+                        f"/workflow compliance preview {scan_endpoint(preview['request'], include_default=True)}",
+                    )
+                )
+            return
+        if not fixes.get("automatic") or eligible != fixes.get("selected"):
+            raise ValueError(
+                "Automatic selection could not be verified. Review the saved preview."
+            )
+    await start_run(cli, definition, apply_request(preview))
+
+
+def _next_command(label: str, command: str) -> Text:
+    return Text.assemble(label, "\n", (command, "bold"))
+
+
+async def _show_run(
+    cli: "KerkovCLI", record: Dict[str, Any], *, details: bool = False
+) -> None:
+    cli.console.print(run_view(record, compact=not details))
+    status = record["status"]
+    request = record["request"]
+    action = request["action"]
+    stopped = status in {"failed", "blocked", "interrupted", "incomplete"}
+    if status == "attention" and not (record.get("remediation") or {}).get(
+        "prerequisites_only"
+    ):
+        cli.console.print(
+            "Review the evidence for failed, errored or inconclusive checks."
+        )
+    if not _has_snapshot(record):
+        if stopped and action == "assess":
+            cli.console.print(_next_command("Start a new assessment", "/assess"))
+        return
+
+    endpoint = scan_endpoint(request, include_default=True)
+    if role := await _assessment_role(cli, record):
+        _role_notice(cli, role)
+        label = "Preview the whole role after reviewing its scope"
+        command = f"/workflow compliance preview {endpoint}"
+    elif _after_prerequisites(record):
+        label = "Prerequisites are ready. Preview the full fixes"
+        command = f"/workflow compliance preview {endpoint}"
+    elif _reviewed_selection(record):
+        label = "After review, apply the selected fixes and verify"
+        command = f"/workflow compliance apply {endpoint}"
+    elif _can_preview_scap(record):
+        if action == "assess" and not _automatic_source(record):
+            cli.console.print("No remaining failures match the automatic fix list.")
+        label = "Choose individual fixes to preview without changing the host"
+        command = f"/workflow compliance preview {endpoint}"
+    elif (
+        status == "previewed"
+        and action == "preview"
+        and record["plan"].get("remediation")
+        and not request.get("scap_fixes_of")
+    ):
+        label = "Apply only after reviewing the plan and evidence"
+        if request.get("community_fix_id"):
+            role = _reviewed_role(record)
+            if not role:
+                cli.console.print(
+                    "Review the role manually. Its preview no longer matches the catalog or playbook."
+                )
+                return
+            _role_notice(cli, role)
+            label = "After review, apply the whole role and verify"
+        if (record.get("remediation") or {}).get("prerequisites_only"):
+            label = "Install prerequisites only, then preview the fixes again"
+        command = f"/workflow compliance apply {endpoint}"
+    elif stopped and action == "assess":
+        label = "Restart assessment"
+        command = "/assess restart"
+    elif (
+        status == "attention"
+        and action == "apply"
+        and (record.get("remediation") or {}).get("prerequisites_only")
+    ):
+        label = "Preview the fixes again"
+        command = "/workflow compliance preview"
+    elif status == "attention" or stopped:
+        if (
+            status == "attention"
+            and action == "assess"
+            and (record["plan"].get("profile_bundle") or {}).get("source")
+        ):
+            cli.console.print(
+                "No verified role is ready for this assessment. Review failed checks manually."
+            )
+        label = "Recheck the host without applying fixes"
+        command = f"/workflow compliance reassess {endpoint}"
+    else:
+        return
+    if _automatic_source(record) and (role or _can_preview_scap(record)):
+        message = "Automatic fixes · choose a host, preview, apply and verify"
+        if action == "apply":
+            count = len(record["scap_followup"])
+            message = f"Automatic fixes · {count} newly applicable check" + (
+                "s" if count != 1 else ""
+            )
+        cli.console.print(_next_command(message, "/assess fix"))
+    cli.console.print(_next_command(label, command))
+
+
+async def _confirm_preview(cli: "KerkovCLI", record: Dict[str, Any]) -> None:
+    """Make the exact saved plan visible before applying a host-based choice."""
+    workspace = engagement_workspace()
+    cli.console.print(run_view(merge_history([record])[0], compact=True))
+    if record["request"].get("community_fix_id"):
+        role = _reviewed_role(record)
+        if not role:
+            raise ValueError("The role changed. Preview the fixes again.")
+        _role_notice(cli, role)
+    endpoint = scan_endpoint(record["request"], include_default=True)
+    choice = await _choose(
+        cli,
+        f"Apply this preview to {endpoint} and verify?",
+        [("cancel", "Cancel"), ("apply", "Apply this preview and verify")],
+    )
+    if choice != "apply" or get_current_workspace() != workspace:
+        raise SetupCancelled()
 
 
 async def handle(
@@ -423,48 +1148,66 @@ async def handle(
         workspace = engagement_workspace()
         records = merge_history(await asyncio.to_thread(WorkflowStore(workspace).list))
         if not records:
-            cli.console.print("[dim]No compliance runs in this engagement.[/dim]")
+            cli.console.print(
+                _next_command("No compliance runs in this engagement.", "/assess")
+            )
             return
         cli.console.print(runs_table(records))
         cli.console.print(
-            "[dim]Use /workflow compliance show <run-id> for controls and "
-            "evidence.[/dim]"
+            _next_command("Review controls and evidence", "/assess review")
         )
         return
-    if action == "show" and len(args) == 2:
-        workspace = engagement_workspace()
-        record = await asyncio.to_thread(load_run, workspace, args[1])
-        cli.console.print(run_view(merge_history([record])[0]))
-        return
-
-    runs = {"assess": 1, "preview": 1, "apply": 2, "reassess": 2}
-    if runs.get(action) != len(args) and not (
-        action == "restart" and len(args) in {1, 2}
+    token = args[1] if len(args) == 2 else None
+    if (
+        action not in {*_PICKER_TITLES, "assess"}
+        or len(args) > 2
+        or (action == "assess" and token is not None)
     ):
         raise ValueError(USAGE)
-    if cli.tool_approval_helper.non_interactive_auto_approve:
+    if cli.tool_approval_helper.non_interactive_auto_approve and not (
+        action == "show" and _legacy_id(action, token)
+    ):
         raise ValueError(
-            "Run compliance workflows from the interactive CLI: --message "
-            "auto-approves tool calls and cannot answer setup prompts."
+            "Run compliance workflows from the interactive CLI. "
+            "--message auto-approves tool calls and cannot answer setup prompts."
         )
-    if not cli.require_provider():
-        return
-    notice = mode_mismatch_notice(definition, cli.mode_manager.current_mode.mode_type)
-    if notice:
-        cli.console.print(f"[yellow]{escape(notice)}[/yellow]")
-    if action in {"apply", "reassess"}:
-        workspace = engagement_workspace()
-        record = merge_history([await asyncio.to_thread(load_run, workspace, args[1])])[
-            0
-        ]
-        request = (apply_request if action == "apply" else reassess_request)(record)
-    else:
-        try:
-            if action == "restart":
-                request = await restart_request(cli, args[1] if len(args) > 1 else None)
-            else:
-                request = await collect_request(cli, action)
-        except SetupCancelled:
-            cli.console.print("[dim]Compliance setup cancelled.[/dim]")
+    try:
+        if action == "show":
+            record = await _saved_run(cli, action, token)
+            await _show_run(cli, merge_history([record])[0], details=True)
             return
+        if not cli.require_provider():
+            return
+        notice = mode_mismatch_notice(
+            definition, cli.mode_manager.current_mode.mode_type
+        )
+        if notice:
+            cli.console.print(f"[yellow]{escape(notice)}[/yellow]")
+        if action == "fix":
+            await _automatic_fixes(cli, definition, token)
+            return
+        if action == "restart":
+            request = await restart_request(cli, token)
+        elif action in {"apply", "reassess"}:
+            record = await _saved_run(cli, action, token)
+            if action == "apply":
+                request = apply_request(record)
+                if not _legacy_id(action, token):
+                    await _confirm_preview(cli, record)
+            else:
+                request = reassess_request(record)
+        elif action == "preview" and token is not None:
+            preview = await _preview_saved(cli, definition, token)
+            if preview is None:
+                return
+            request = preview
+        else:
+            request = await collect_request(cli, action)
+    except SetupCancelled:
+        cli.console.print("[dim]Compliance setup cancelled.[/dim]")
+        return
+    if request.community_fix_id:
+        role = _catalog_role(id=request.community_fix_id)
+        if role:
+            _role_notice(cli, role)
     await start_run(cli, definition, request)

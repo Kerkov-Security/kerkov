@@ -143,7 +143,7 @@ Examples:
         type=str,
         choices=["strict", "normal", "permissive", "yolo"],
         default=None,
-        help="Approval gating (overrides APPROVAL_MODE)",
+        help="Set approvals for this launch, including --resume and --continue",
     )
 
     parser.add_argument(
@@ -305,7 +305,9 @@ async def _run_session(
 
         try:
             engagement = await cli.restore_engagement(
-                engagement_id, one_shot=bool(non_interactive_inputs)
+                engagement_id,
+                one_shot=bool(non_interactive_inputs),
+                approval_override=cli.startup_approval_mode,
             )
         except EngagementRestoreError as e:
             console.print(f"[red]Could not resume:[/red] {escape(str(e))}")
@@ -314,9 +316,8 @@ async def _run_session(
             console.print(f"[red]Engagement '{escape(engagement_id)}' not found.[/red]")
             sys.exit(1)
 
-        console.print(
-            f"[green]✓[/green] Resumed engagement [cyan]{escape(engagement_id)}[/cyan] "
-            f"({len(engagement.messages)} messages)"
+        cli.announce_startup_resume(
+            engagement_id, engagement, one_shot=bool(non_interactive_inputs)
         )
         console.print(f"[dim]Workspace: {escape(str(get_current_workspace()))}[/dim]")
 
@@ -451,28 +452,22 @@ def main() -> None:
 
         cli = KerkovCLI(mode=mode_type)
 
-        from kerkov.core.session.approval_mode_manager import ApprovalMode
         from kerkov.core.session.verbosity_manager import Verbosity
 
         if args.verbosity:
             cli.verbosity_manager.set(Verbosity(args.verbosity))
 
-        if args.approval:
+        approval = "yolo" if args.yolo else args.approval
+        if approval:
             try:
-                cli.approval_mode_manager.set(ApprovalMode(args.approval))
+                cli.set_startup_approval(approval)
             except ValueError as e:
                 console.print(f"[bold red]Error:[/bold red] {e}", style="bold red")
                 sys.exit(1)
-
-        if args.yolo:
-            try:
-                cli.approval_mode_manager.set(ApprovalMode.YOLO)
+            if approval == "yolo":
                 console.print(
                     "[bold red]⚠ YOLO mode — tool approvals disabled for this run[/bold red]"
                 )
-            except ValueError as e:
-                console.print(f"[bold red]Error:[/bold red] {e}", style="bold red")
-                sys.exit(1)
 
         # Handle --continue / --resume flags
         engagement_id = None

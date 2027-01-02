@@ -29,6 +29,7 @@ from kerkov.providers.base_provider import BaseLLMProvider
 from kerkov.tools.base_tool import BaseTool, ToolParams, ToolResult
 from kerkov.tui.app import KerkovTui
 from kerkov.tui.dialogs import ConfirmDialog
+from kerkov.tui.launch import TuiLaunchOptions, build_host
 from kerkov.tui.runtime.host import TuiHost
 from kerkov.tui.runtime.store import (
     AssistantRow,
@@ -307,7 +308,10 @@ class ConversationTurnTest(unittest.TestCase):
             tool_row = next(r for r in app.store.rows if isinstance(r, ToolRow))
             self.assertEqual(tool_row.state, ToolState.SUCCEEDED)
             self.assertEqual(tool_row.output, "echo:hi")
-            widget = app.session_view.transcript.widget_for_row(tool_row.id)
+            transcript = app.session_view.transcript
+            transcript.group_for_row(tool_row.id).toggle()
+            await pilot.pause()
+            widget = transcript.widget_for_row(tool_row.id)
             self.assertIsInstance(widget, ToolWidget)
             self.assertIn("state-succeeded", widget.classes)
 
@@ -594,6 +598,25 @@ class ConversationTurnTest(unittest.TestCase):
 
         _run([LLMResponse(content="hi", model="m")], body)
 
+    def test_mode_switch_keeps_workspace_rules_and_the_save_scope(self):
+        async def body(app, host, pilot):
+            await pilot.press(*"hello", "enter")
+            await _wait_idle(app, pilot)
+            helper = host.tool_approval_helper
+            workspace = host.engagement_workspace_path()
+            (workspace / "approvals.yaml").write_text(
+                'rules:\n  - deny: "echo({})"\n', encoding="utf-8"
+            )
+            helper.set_workspace(workspace)
+
+            await pilot.press(*"/mode blue", "enter")
+            await _wait_idle(app, pilot)
+            self.assertEqual(app.status.mode, ModeType.BLUE)
+            self.assertTrue(helper.denied_by_rule("echo", {}, ApprovalMode.NORMAL))
+            self.assertEqual(helper.save_scope, "workspace")
+
+        _run([LLMResponse(content="hi", model="m")], body)
+
     def test_mode_switch_keeps_the_conversation(self):
         async def body(app, host, pilot):
             await pilot.press(*"hello", "enter")
@@ -754,6 +777,23 @@ class ResumeTest(unittest.TestCase):
     def _visible(self, rows):
         return [r for r in rows if not isinstance(r, NoticeRow)]
 
+    def test_startup_approval_override_only_affects_the_initial_resume(self) -> None:
+        with TemporaryDirectory() as tmp, _isolated(Path(tmp)):
+            store = _create_mock_host(Path(tmp), []).engagement_store
+            saved = store.start_engagement("purple", "test", "normal", "yolo")
+            store.detach()
+            host = build_host(
+                TuiLaunchOptions(continue_latest=True, approval_mode="strict")
+            )
+            self.assertEqual(host.startup_engagement_id, saved)
+            self.assertTrue(asyncio.run(host.resume_at_start(saved)))
+            self.assertEqual(host.approval_mode_manager.current, ApprovalMode.STRICT)
+            self.assertEqual(
+                store.read_snapshot(saved).engagement.metadata.approval_mode, "yolo"
+            )
+            asyncio.run(host.restore_engagement(saved, clear_session_rules=True))
+            self.assertEqual(host.approval_mode_manager.current, ApprovalMode.YOLO)
+
     def test_startup_resume_rebuilds_rows_from_the_saved_conversation(self):
         with TemporaryDirectory() as tmp, _isolated(Path(tmp)):
             engagement_id = self._record_engagement(Path(tmp))
@@ -778,11 +818,29 @@ class ResumeTest(unittest.TestCase):
                     self.assertEqual(tool.output, "echo:hi")
                     self.assertEqual(app.current_view, "session")
                     self.assertEqual(app.status.engagement_id, engagement_id)
+                    self.assertEqual(app.status.approval_mode, "permissive")
                     self.assertFalse(app.status.usage_complete)
                     transcript = app.session_view.transcript
                     self.assertEqual(transcript.mounted_rows, len(app.store.rows))
 
             asyncio.run(scenario())
+
+    def test_resuming_by_path_keeps_the_recorded_workspace(self) -> None:
+        with TemporaryDirectory() as tmp, _isolated(Path(tmp)):
+            host = _create_mock_host(Path(tmp), [])
+            store = host.engagement_store
+            eid = store.start_engagement(
+                mode="purple", model="m", verbosity="normal", approval_mode="normal"
+            )
+            store.append_message(Message(role="user", content="hello"))
+            full_path = str(store.store_dir / eid)
+
+            self.assertTrue(asyncio.run(host.resume_at_start(full_path)))
+            self.assertEqual(store.engagement_id, full_path)
+            self.assertEqual(
+                host.engagement_workspace_path(),
+                host.workspace_manager.path_for_engagement(eid),
+            )
 
     def test_slash_resume_replaces_the_transcript(self):
         with TemporaryDirectory() as tmp, _isolated(Path(tmp)):
@@ -1377,14 +1435,19 @@ class SidebarSummaryTest(unittest.TestCase):
 
             host.show_ledger_again()
             before = app.status
-            with patch.object(store, "ledger_revision", cleared_first):
+            with patch.object(
+                store, "ledger_revision", side_effect=cleared_first
+            ) as read:
                 await host.refresh_ledger()
+                read.assert_awaited_once()
             self.assertIsNone(store._conn)
             self.assertEqual(app.status.summary, before.summary)
             # Clearing opens home, which loads the recent engagements.
             await _wait_idle(app, pilot)
 
-        self._run_with_kb(body)
+        # A timer read can claim the single refresh slot after _wait_idle.
+        with patch.object(KerkovTui, "_poll_ledger", return_value=None):
+            self._run_with_kb(body)
 
     def _run_with_kb(
         self, body: Callable[[KerkovTui, TuiHost, Any], Coroutine[Any, Any, None]]

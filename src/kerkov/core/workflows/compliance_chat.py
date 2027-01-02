@@ -6,6 +6,7 @@ import json
 import re
 from typing import Any
 
+from kerkov.core.compliance.outcomes import display_counts
 from kerkov.models.basic_models import Message
 
 BLOCKERS = {
@@ -30,15 +31,18 @@ SCAN_FAILURES = {
 OUTCOMES = ("passed", "failed", "error", "skipped", "waived", "no_tests")
 
 
-def _counts(record: dict[str, Any]) -> dict[str, int] | None:
+def _current_report(record: dict[str, Any]) -> dict[str, Any]:
     request = record["request"]
     # Recovery and saved previews carry older evidence in 'before'. An apply
     # without an 'after' has no current verification, even with a valid pre-scan.
     report = record.get("after")
     if request["action"] == "assess" and not request.get("assessment_of"):
         report = record.get("before")
-    if not isinstance(report, dict):
-        return None
+    return report if isinstance(report, dict) else {}
+
+
+def _counts(record: dict[str, Any]) -> dict[str, int] | None:
+    report = _current_report(record)
     counts = report.get("counts")
     if not isinstance(counts, dict) or not all(
         type(counts.get(key)) is int and 0 <= counts[key] <= 1_000_000
@@ -152,11 +156,13 @@ def assessment_question(record: dict[str, Any]) -> str | None:
             if name in facts:
                 lines.append(facts[name])
     if "control_outcomes" in facts:
-        counts = facts["control_outcomes"]
-        labels = {
-            "no_tests": "without tests",
-            "error": "error" if counts["error"] == 1 else "errors",
-        }
+        counts = display_counts(
+            {
+                "counts": facts["control_outcomes"],
+                "xccdf_counts": _current_report(record).get("xccdf_counts"),
+            }
+        )
+        labels = {"error": "error" if counts["error"] == 1 else "errors"}
         lines.append(
             " · ".join(
                 f"{count} {labels.get(key, key)}"

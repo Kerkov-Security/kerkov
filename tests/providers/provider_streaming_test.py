@@ -194,14 +194,11 @@ class OpenRouterStreamingTest(unittest.TestCase):
         self.assertIn("mid-stream failure", str(ctx.exception))
 
 
-def _gemini_chunk(text: str, *, usage=None):
+def _gemini_chunk(text: str, *, finish_reason=None):
     part = types.SimpleNamespace(text=text, function_call=None)
     content = types.SimpleNamespace(parts=[part])
-    candidate = types.SimpleNamespace(content=content)
-    chunk = types.SimpleNamespace(candidates=[candidate])
-    if usage is not None:
-        chunk.usage_metadata = usage
-    return chunk
+    candidate = types.SimpleNamespace(content=content, finish_reason=finish_reason)
+    return types.SimpleNamespace(candidates=[candidate])
 
 
 class GeminiStreamingTest(unittest.TestCase):
@@ -215,7 +212,8 @@ class GeminiStreamingTest(unittest.TestCase):
         )
         chunks = [
             _gemini_chunk("Hel"),
-            _gemini_chunk("lo", usage=usage),
+            _gemini_chunk("lo", finish_reason="STOP"),
+            types.SimpleNamespace(candidates=[], usage_metadata=usage),
         ]
 
         async def _agen():

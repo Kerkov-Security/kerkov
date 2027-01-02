@@ -131,7 +131,10 @@ in the same response: each still goes through approval.
 `read` is auto-approved for any host path the process can open, not only the
 workspace. The exception is Kerkov's own secrets at their default locations
 (`~/.kerkov/credentials.json`, `~/.kerkov/settings.json` and the Codex OAuth
-state `data/providers/codex/auth.json`), which are denied.
+state `auth.json` and `auth-plan.json` in `data/providers/codex/`), which are
+denied.
+
+Denying the `process` action `paste` or `submit` also denies `run`, which does both.
 
 Deny rules bind [delegated agents](../reference/tools/delegate.md) too, in every
 mode except `yolo`. An agent approves its other calls itself, without asking you:

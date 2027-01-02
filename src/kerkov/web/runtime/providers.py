@@ -17,9 +17,17 @@ from kerkov.providers.base_provider import BaseLLMProvider, provider_name
 from kerkov.providers.codex.auth import (
     CodexTokenManager,
     load_codex_state,
-    normalize_codex_state_path,
 )
+from kerkov.providers.codex.oauth import CodexLoginFlow, OAuthLoginFlow
+from kerkov.providers.codex.plan_auth import PLAN_API_URL, ChatGPTPlanTokenManager
+from kerkov.providers.codex.plan_oauth import ChatGPTPlanLoginFlow
+from kerkov.providers.codex.plan_provider import ChatGPTPlanProvider
 from kerkov.providers.codex.provider import CodexProvider
+from kerkov.providers.codex.sign_in import (
+    CodexSignIn,
+    codex_is_signed_in,
+    remember_sign_in,
+)
 from kerkov.providers.labels import (
     PROVIDER_LABELS,
     active_provider_label,
@@ -31,7 +39,7 @@ from kerkov.providers.workers import ProviderWorkersBusy, run_provider_worker
 from kerkov.web.runtime.provider_history import prepare_history
 
 if TYPE_CHECKING:
-    from kerkov.providers.codex.oauth import CodexLoginFlow
+    from kerkov.web.runtime.provider_settings import WebProviderSettings
     from kerkov.web.runtime.session import WebKerkovSession
 
 PROVIDER_REQUEST_TIMEOUT_SECONDS = 20.0
@@ -85,8 +93,43 @@ def endpoint_url(provider_id: str, base_url: Optional[str]) -> Optional[str]:
     return base_url.rstrip("/")
 
 
+def saved_browser_state(config: ConfigManager) -> dict[str, str]:
+    """The saved browser sign-in; a damaged file must not hide the plan's."""
+    try:
+        return load_codex_state(Path(config.codex_state_path))
+    except UnicodeDecodeError:
+        return {}
+
+
+def catalog_endpoint(provider_id: str, config: ConfigManager) -> Optional[str]:
+    """What `provider_endpoint` would return once `provider_id` is running."""
+    if provider_id == "codex" and config.codex_sign_in == CodexSignIn.PLAN:
+        return PLAN_API_URL
+    return endpoint_url(provider_id, config.custom_base_url)
+
+
+def catalog_label(provider_id: str, config: ConfigManager) -> str:
+    label = provider_label(provider_id, config.custom_base_url)
+    if provider_id == "codex" and config.codex_sign_in == CodexSignIn.PLAN:
+        return f"{label} ({ChatGPTPlanProvider.plan_label})"
+    return label
+
+
+def active_details(provider: BaseLLMProvider) -> dict[str, Any]:
+    """How the console names a running provider and tells it from its catalog entry."""
+    details: dict[str, Any] = {
+        "label": active_provider_label(provider),
+        "endpoint": provider_endpoint(provider),
+    }
+    if isinstance(provider, ChatGPTPlanProvider):
+        details["chatgpt_plan"] = True
+    return details
+
+
 def provider_endpoint(provider: BaseLLMProvider) -> Optional[str]:
-    """The URL a running custom provider talks to, or None."""
+    """The URL a running provider talks to, if its ID alone does not decide it."""
+    if isinstance(provider, ChatGPTPlanProvider):
+        return PLAN_API_URL
     return endpoint_url(provider_name(provider), getattr(provider, "base_url", None))
 
 
@@ -110,6 +153,7 @@ class WebProviders:
         self._custom_catalog_request: Optional[str] = None
         self._failed_custom_catalog: Optional[str] = None
         self._codex_token_manager: Optional[CodexTokenManager] = None
+        self._plan_token_manager: Optional[ChatGPTPlanTokenManager] = None
         self.codex_login = WebCodexLogin(self)
 
     @property
@@ -120,7 +164,7 @@ class WebProviders:
         self._emit(event_type, payload)
 
     async def commit_codex_login(
-        self, flow: CodexLoginFlow, updates: dict[str, str], request_id: str
+        self, flow: OAuthLoginFlow, updates: dict[str, str], request_id: str
     ) -> None:
         from kerkov.web.runtime.provider_settings import WebProviderSettings
 
@@ -149,9 +193,7 @@ class WebProviders:
                 raise ProviderSelectionError("Codex sign-in cancelled.")
             if self.switching:
                 raise ProviderSelectionError("Wait for the current request to finish.")
-            if flow.state_path != normalize_codex_state_path(
-                Path(self.session.config.codex_state_path)
-            ):
+            if flow.state_path != flow.configured_state_path(self.session.config):
                 raise ProviderSelectionError(
                     "Codex configuration changed during sign-in. Try again."
                 )
@@ -164,28 +206,67 @@ class WebProviders:
                 {"request_id": request_id, "provider": "codex"},
             )
 
+            plan_flow = flow if isinstance(flow, ChatGPTPlanLoginFlow) else None
+            sign_in = CodexSignIn.PLAN if plan_flow else CodexSignIn.BROWSER
+
             def commit() -> None:
                 with self._candidate_lock:
-                    existing = self._codex_token_manager or getattr(
-                        self.session.provider, "token_manager", None
-                    )
-                    self._codex_token_manager = flow.install(
-                        updates,
-                        existing if isinstance(existing, CodexTokenManager) else None,
+                    self._keep_manager(
+                        flow.install(
+                            updates, self._session_manager(sign_in, self.session.config)
+                        )
                     )
 
             await settings.commit_worker(commit)
-            self.emit(
-                "provider.configured",
-                {"request_id": request_id, "provider": "codex", "persisted": True},
-            )
+            payload = await self.choose_sign_in(settings, sign_in)
+            if plan_flow and plan_flow.first_sign_in:
+                payload["first_sign_in"] = True
+            self.emit("provider.configured", {"request_id": request_id, **payload})
         finally:
             if started:
                 self.codex_login.committing = False
                 self.switching = False
             self.session._lock.release()
 
-    def active(self) -> Optional[dict[str, Optional[str]]]:
+    async def choose_sign_in(
+        self, settings: WebProviderSettings, sign_in: CodexSignIn
+    ) -> dict[str, Any]:
+        """Use a sign-in for Codex from now on; the active provider is unchanged."""
+        warning = await settings.commit_worker(lambda: remember_sign_in(sign_in))
+        if not self.closed:
+            self.session.config = self.session.config.model_copy(
+                update={"codex_sign_in": sign_in.value}
+            )
+        payload: dict[str, Any] = {"provider": "codex", "persisted": not warning}
+        if warning:
+            payload["warning"] = warning
+        return payload
+
+    def _session_manager(
+        self, sign_in: CodexSignIn, config: ConfigManager
+    ) -> Optional[CodexTokenManager]:
+        """This session's token manager for a sign-in, never the other one's."""
+        plan = sign_in is CodexSignIn.PLAN
+        flow = ChatGPTPlanLoginFlow if plan else CodexLoginFlow
+        path = flow.configured_state_path(config)
+        kept = self._plan_token_manager if plan else self._codex_token_manager
+        for manager in (kept, getattr(self.session.provider, "token_manager", None)):
+            if (
+                isinstance(manager, CodexTokenManager)
+                and isinstance(manager, ChatGPTPlanTokenManager) == plan
+                and manager.state_path == path
+                and not manager.signed_out()
+            ):
+                return manager
+        return None
+
+    def _keep_manager(self, manager: CodexTokenManager) -> None:
+        if isinstance(manager, ChatGPTPlanTokenManager):
+            self._plan_token_manager = manager
+        else:
+            self._codex_token_manager = manager
+
+    def active(self) -> Optional[dict[str, Any]]:
         provider = self.session.provider
         if provider is None:
             return None
@@ -196,8 +277,7 @@ class WebProviders:
         return {
             "provider": canonical,
             "model": provider.model,
-            "label": active_provider_label(provider),
-            "endpoint": provider_endpoint(provider),
+            **active_details(provider),
         }
 
     async def handle(
@@ -298,12 +378,9 @@ class WebProviders:
         if provider_id == CUSTOM_PROVIDER:
             return bool(config.custom_base_url and config.default_custom_model)
         if provider_id == "codex":
-            manager = self._codex_token_manager
-            return bool(
-                config.codex_access_token
-                or config.codex_oauth_refresh_token
-                or (manager and (manager.access_token or manager.refresh_token))
-            )
+            if config.codex_sign_in == CodexSignIn.PLAN:
+                return codex_is_signed_in(config, CodexSignIn.PLAN)
+            return codex_is_signed_in(config, CodexSignIn.BROWSER)
         spec = provider_credential_spec(provider_id)
         return bool(
             spec is not None
@@ -318,20 +395,25 @@ class WebProviders:
         return [
             {
                 "id": provider_id,
-                "label": provider_label(provider_id, config.custom_base_url),
-                "endpoint": endpoint_url(provider_id, config.custom_base_url),
-                "configured": self._configured(provider_id, config),
+                "label": catalog_label(provider_id, config),
+                "endpoint": catalog_endpoint(provider_id, config),
+                "configured": self._configured(
+                    provider_id, self._candidate_config(provider_id, config)
+                ),
                 "any_model": provider_id == CUSTOM_PROVIDER,
             }
             for provider_id in list_providers()
         ]
 
-    def _candidate_config(self, provider_id: str) -> ConfigManager:
-        config = self.session.config.model_copy()
-        if provider_id == "codex":
+    def _candidate_config(
+        self, provider_id: str, config: ConfigManager
+    ) -> ConfigManager:
+        """`config` with this session's current browser sign-in filled in."""
+        config = config.model_copy()
+        if provider_id == "codex" and config.codex_sign_in != CodexSignIn.PLAN:
             manager = self._codex_token_manager
-            # Reuse live auth after a picker/turn refresh. Only bootstrap from
-            # disk when this session has not acquired a Codex manager yet.
+            # Reuse live auth after a picker/turn refresh. Read the disk when this
+            # session has no manager yet or another session removed the sign-in.
             state = (
                 {
                     "CODEX_ACCESS_TOKEN": manager.access_token,
@@ -343,8 +425,8 @@ class WebProviders:
                         else None
                     ),
                 }
-                if manager is not None
-                else load_codex_state(Path(config.codex_state_path))
+                if manager is not None and not manager.signed_out()
+                else saved_browser_state(config)
             )
             fields = {
                 "CODEX_ACCESS_TOKEN": "codex_access_token",
@@ -352,10 +434,9 @@ class WebProviders:
                 "CODEX_ACCOUNT_ID": "codex_account_id",
                 "CODEX_TOKEN_EXPIRES_AT": "codex_token_expires_at",
             }
+            # Startup tokens left in `config` may have been removed since.
             config = config.model_copy(
-                update={
-                    field: state[key] for key, field in fields.items() if state.get(key)
-                }
+                update={field: state.get(key) or None for key, field in fields.items()}
             )
         return config
 
@@ -364,22 +445,30 @@ class WebProviders:
         # single session must adopt exactly one Codex auth manager: independent
         # managers would reuse stale refresh tokens after another request rotates.
         with self._candidate_lock:
-            if provider_id == "codex" and self._codex_token_manager is None:
-                active_manager = getattr(self.session.provider, "token_manager", None)
-                if isinstance(active_manager, CodexTokenManager):
-                    self._codex_token_manager = active_manager
-            candidate = self._new_candidate(provider_id)
+            # Another sign-in can be chosen meanwhile, which replaces the session's
+            # config. One read keeps the manager and the provider on the same one.
+            config = self.session.config
+            manager = None
+            if provider_id == "codex":
+                manager = self._session_manager(
+                    CodexSignIn(config.codex_sign_in), config
+                )
+                if manager is not None:
+                    self._keep_manager(manager)
+            candidate = self._new_candidate(provider_id, config)
             if isinstance(candidate, CodexProvider):
-                if self._codex_token_manager is None:
-                    self._codex_token_manager = candidate.token_manager
-                else:
-                    candidate.token_manager = self._codex_token_manager
+                if manager is not None:
+                    candidate.token_manager = manager
+                elif candidate.token_manager is not None:
+                    self._keep_manager(candidate.token_manager)
             return candidate
 
-    def _new_candidate(self, provider_id: str) -> BaseLLMProvider:
+    def _new_candidate(
+        self, provider_id: str, config: ConfigManager
+    ) -> BaseLLMProvider:
         # Do not reload global config or mutate ProviderManager from a worker.
         # A timed-out worker may finish later, but only owns this candidate.
-        config = self._candidate_config(provider_id)
+        config = self._candidate_config(provider_id, config)
         if not self._configured(provider_id, config):
             raise ProviderSelectionError(
                 "This provider is not configured. Configure it on the server first."
@@ -599,8 +688,7 @@ class WebProviders:
                         "active": {
                             "provider": provider_id,
                             "model": model,
-                            "label": active_provider_label(candidate),
-                            "endpoint": provider_endpoint(candidate),
+                            **active_details(candidate),
                         },
                         "provider": provider_info,
                         "provider_ready": True,

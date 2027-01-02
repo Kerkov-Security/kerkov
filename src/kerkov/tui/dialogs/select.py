@@ -13,6 +13,7 @@ from textual.fuzzy import Matcher
 from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
 
+from kerkov.core.choice_filter import filter_words
 from kerkov.tui.dialogs.stack import Dialog
 
 
@@ -45,6 +46,7 @@ class SelectDialog(Dialog[str]):
         margin-bottom: 1;
     }
     SelectDialog.-short .dialog-frame {
+        max-height: 100%;
         padding: 0 1;
     }
     SelectDialog.-short .dialog-header, SelectDialog.-short .dialog-title,
@@ -60,12 +62,16 @@ class SelectDialog(Dialog[str]):
         *,
         placeholder: str = "Type to filter",
         default: Optional[str] = None,
+        match_words: bool = False,
+        initial_count: Optional[int] = None,
     ) -> None:
         super().__init__()
         self._title = title
         self._options = list(options)
         self._placeholder = placeholder
         self._default = default
+        self._match_words = match_words
+        self._initial_count = initial_count
         self._visible: list[SelectOption] = list(options)
 
     def compose(self) -> ComposeResult:
@@ -90,6 +96,21 @@ class SelectDialog(Dialog[str]):
             self.call_after_refresh(rows.scroll_to_highlight)
 
     def _refill(self, query: str) -> None:
+        if self._match_words:
+            words = filter_words(query)
+            matches = []
+            options = self._options if words else self._options[: self._initial_count]
+            for option in options:
+                label = option.label.casefold()
+                if all(word in label for word in words):
+                    matches.append(option)
+            self._show_options(matches)
+            self.query_one(".dialog-hint", Static).update(
+                f"{len(matches)}/{len(options)} · ↑/↓ move · enter choose · esc cancel"
+                if matches
+                else "No matches. Edit the filter or press Esc."
+            )
+            return
         matcher = Matcher(query) if query else None
         scored: list[tuple[float, int, SelectOption]] = []
         for index, option in enumerate(self._options):

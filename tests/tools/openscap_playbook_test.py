@@ -194,6 +194,45 @@ class OpenScapPlaybookTest(unittest.TestCase):
             (Path(run.metadata["artifact_directory"]) / "openscap").exists()
         )
 
+    @unittest.skipUnless(sys.platform == "linux", "Linux target required")
+    def test_stalled_evaluation_only_retries_once_and_keeps_attempt_count(self):
+        self.variables["openscap_watch_stalls"] = True
+        self.scanner.write_text(
+            self.scanner.read_text().replace(
+                "Fixture OpenSCAP 1.0", "OpenSCAP command line tool (oscap) 1.3.9"
+            )
+        )
+        # Simulate a stopped scanner without requiring an actual kernel stall.
+        playbook = self.workspace / PLAYBOOK.name
+        playbook.write_bytes(PLAYBOOK.read_bytes())
+        script = self.workspace / "openscap_watch.py"
+        script.write_text(
+            "import pathlib, sys\n"
+            "marker = pathlib.Path(sys.argv[-1]).with_name('attempt')\n"
+            "if not marker.exists():\n"
+            "    marker.touch()\n"
+            "    sys.exit(124)\n"
+            "marker.unlink()\n" + PLAYBOOK.with_name(script.name).read_text()
+        )
+        run = self._run(playbook=str(playbook), limit="first")
+        self.assertTrue(run.success, run.error)
+        path = Path(run.metadata["artifact_directory"]) / "openscap/first/manifest.json"
+        self.assertEqual(json.loads(path.read_text())["scanner_attempts"], 2)
+        self.assertEqual(
+            len((self.workspace / "scanned.jsonl").read_text().splitlines()), 1
+        )
+
+        script.write_text("import sys\nsys.exit(124)\n")
+        run = self._run(playbook=str(playbook), limit="first")
+        self.assertFalse(run.success)
+        self.assertFalse(
+            (Path(run.metadata["artifact_directory"]) / "openscap").exists()
+        )
+        self.assertEqual(
+            Path(run.metadata["log_artifact"]).read_text().count("FAILED - RETRYING:"),
+            1,
+        )
+
     def test_scanner_override_rejects_unrelated_executables(self):
         self.variables["openscap_binary"] = "/usr/bin/python3"
         run = self._run(limit="first")

@@ -1,3 +1,5 @@
+const CHATGPT_USAGE_URL = "https://chatgpt.com/settings/usage";
+
 /* A selection is only active after the server confirms the matching request. */
 class ProviderPanel {
   constructor({ send, requestId, onPendingChange, onChanged }) {
@@ -19,12 +21,13 @@ class ProviderPanel {
     this.pendingSwitch = null;
     this.errorOperation = null;
     this.resultText = "";
+    this.planLimitReached = false;
     this.elements = {};
     for (const id of [
       "provider-picker", "provider-picker-label", "provider-picker-status", "provider-dialog",
       "provider-close", "provider-select", "provider-model-search", "provider-model-count", "provider-model-refresh",
       "provider-model-list", "provider-status", "provider-error", "provider-retry",
-      "provider-selection", "provider-apply",
+      "provider-selection", "provider-apply", "chatgpt-plan-indicator", "chatgpt-plan-indicator-text",
     ]) this.elements[id] = document.getElementById(id);
     this.el("provider-picker").addEventListener("click", () => this.open());
     this.el("provider-close").addEventListener("click", () => {
@@ -86,7 +89,13 @@ class ProviderPanel {
       model: provider.model,
       label: provider.label,
       endpoint: provider.endpoint,
+      chatgpt_plan: !!provider.chatgpt_plan,
     } : null;
+    this.renderControls();
+  }
+
+  setPlanLimit(reached) {
+    this.planLimitReached = reached;
     this.renderControls();
   }
 
@@ -132,8 +141,9 @@ class ProviderPanel {
     this.el("provider-error").hidden = false;
   }
 
-  loadCatalog() {
-    if (!this.connected || this.catalogRequest || this.switching) return;
+  loadCatalog({ supersede = false } = {}) {
+    if (!this.connected || (this.catalogRequest && !supersede) || this.switching) return;
+    clearTimeout(this.catalogTimer);
     clearTimeout(this.modelsTimer);
     this.modelsRequest = null;
     this.models = [];
@@ -260,6 +270,7 @@ class ProviderPanel {
       clearTimeout(this.switchTimer);
       this.pendingSwitch = null;
       this.active = payload.active;
+      this.planLimitReached = false;
       this.settings.reconfigured.delete(this.active.provider);
       this.providerReady = !!payload.provider_ready;
       this.selectedModel = this.active.model;
@@ -347,6 +358,9 @@ class ProviderPanel {
     this.el("provider-picker").setAttribute("aria-label", `Choose provider and model${this.active ? `, current: ${activeLabel}` : ""}`);
     this.setText("provider-picker-status", this.switching ? "Switching…" : this.connected
       ? this.blockedReason || this.resultText || (this.active && !this.providerReady ? "Connection needed" : "") : this.active ? "Offline" : "");
+    this.el("chatgpt-plan-indicator").hidden = !this.providerReady || !this.active?.chatgpt_plan;
+    this.el("chatgpt-plan-indicator").dataset.limit = String(this.planLimitReached);
+    this.setText("chatgpt-plan-indicator-text", this.planLimitReached ? "Usage limit reached" : "Using ChatGPT plan");
     this.el("provider-select").disabled = locked || !!this.catalogRequest || !this.providers?.some((item) => item.configured);
     this.el("provider-model-search").disabled = locked || !!this.modelsRequest || !this.models.length;
     this.el("provider-model-search").placeholder = this.acceptsAnyModel ? "Search or type a model ID" : "Search models";

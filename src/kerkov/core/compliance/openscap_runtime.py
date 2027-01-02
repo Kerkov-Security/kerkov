@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -21,6 +22,8 @@ from kerkov.core.compliance.openscap import (
     import_report,
 )
 from kerkov.core.compliance.reports import new_directory
+from kerkov.core.compliance.scap_catalog import ScapPreset, pinned_presets
+from kerkov.core.compliance.scap_fixes import is_automatic_candidate
 
 if TYPE_CHECKING:
     from kerkov.tools.base_tool import ToolResult
@@ -49,6 +52,24 @@ class OpenScapSettings(BaseModel):
 
 
 _HOST_ALIAS = "selected_asset"
+active_scap_preset: ContextVar[ScapPreset | None] = ContextVar(
+    "active_scap_preset", default=None
+)
+
+
+def _verified_presets() -> tuple[ScapPreset, ...]:
+    # A resolved catalog choice belongs only to the workflow that verified it.
+    active = active_scap_preset.get()
+    return (active,) if active and active.sha256 else pinned_presets()
+
+
+def _watch_for_stalls(settings: OpenScapSettings, timeout_seconds: int) -> bool:
+    """Allow one retry only for a pinned, read-only catalog evaluation."""
+    approved = settings.model_dump()
+    return timeout_seconds >= 180 and any(
+        preset.os_id in {"debian", "ubuntu"} and preset.settings() == approved
+        for preset in _verified_presets()
+    )
 
 
 def _prepare(
@@ -86,6 +107,9 @@ def _prepare(
                 "openscap_content_sha256": settings.sha256,
                 "openscap_profile": settings.profile_id,
                 "openscap_controller_content": True,
+                "openscap_watch_stalls": _watch_for_stalls(
+                    settings, params.timeout_seconds
+                ),
             }
         ),
         encoding="utf-8",
@@ -144,6 +168,24 @@ def _collect(
         evidence_status="scanned",
     )
     summary, _ = assessment_controls(report)
+    for preset in _verified_presets():
+        if preset.profile_id != settings.profile_id or preset.sha256 != settings.sha256:
+            continue
+        if preset.mapping:
+            preset.mapping.verify_rule_ids(
+                {
+                    c["control_id"]
+                    for c in summary["controls"]
+                    if c["xccdf_result"] != "notselected"
+                }
+            )
+        # The display list is truncated later. Check the full result so a
+        # manual-only rescan does not offer an empty automatic action.
+        summary["has_automatic_candidates"] = any(
+            c["xccdf_result"] == "fail" and is_automatic_candidate(c["control_id"])
+            for c in summary["controls"]
+        )
+        break
     return {
         **{
             k: v
@@ -159,6 +201,7 @@ def _collect(
             :200
         ],
         "scanner_binary": str(manifest.get("scanner_binary", "/usr/bin/oscap")),
+        "scanner_attempts": manifest.get("scanner_attempts", 1),
         "manifest_artifact": str(manifest_path),
         "html_artifact": str(directory / "report.html"),
         "arf_artifact": str(directory / "results-arf.xml"),

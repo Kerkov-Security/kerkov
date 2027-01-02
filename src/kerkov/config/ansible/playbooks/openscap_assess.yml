@@ -98,9 +98,12 @@
           register: openscap_version
 
         - name: Evaluate the selected profile without remediation or remote content fetching
-          ansible.builtin.command:
-            expand_argument_vars: false
-            argv:
+          vars:
+            watch_scan: >-
+              {{ openscap_watch_stalls | default(false) | bool and
+                 openscap_version.stdout.startswith('OpenSCAP command line tool (oscap) 1.3.') }}
+            watch_args: [/usr/bin/python3, '-I', '-', "{{ openscap_content_sha256 }}"]
+            scan_args:
               - "{{ openscap_binary | default('/usr/bin/oscap') }}"
               - xccdf
               - eval
@@ -113,8 +116,19 @@
               - --report
               - "{{ openscap_remote.path }}/report.html"
               - "{{ openscap_remote.path }}/datastream.xml"
+          ansible.builtin.command:
+            expand_argument_vars: false
+            argv: "{{ (watch_args if watch_scan else []) + scan_args }}"
+            stdin: >-
+              {{ lookup('ansible.builtin.file', playbook_dir ~ '/openscap_watch.py')
+                 if watch_scan else omit }}
           register: openscap_scan
           changed_when: false
+          # Retry the read-only evaluation once, only when the watcher
+          # confirmed and reaped a stalled scanner. Never retry Apply.
+          until: not watch_scan or openscap_scan.rc | default(-1) != 124
+          retries: 1
+          delay: 0
           # OpenSCAP uses 2 for failed/unknown checks in a completed evaluation.
           failed_when: openscap_scan.rc not in [0, 2]
 
@@ -153,6 +167,7 @@
                 'profile_id': openscap_profile,
                 'scanner_version': openscap_version.stdout,
                 'scanner_binary': openscap_binary | default('/usr/bin/oscap'),
+                'scanner_attempts': openscap_scan.attempts | default(1),
                 'scanner_exit_code': openscap_scan.rc
               } | to_nice_json }}
           delegate_to: localhost

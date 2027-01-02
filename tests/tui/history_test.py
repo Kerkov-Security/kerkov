@@ -7,6 +7,7 @@ from kerkov.core.conversation_engine import format_tool_result
 from kerkov.models.basic_models import Message
 from kerkov.providers.replay import restore_missing_tool_results
 from kerkov.tools.base_tool import ToolResult
+from kerkov.tui.runtime.grouping import block_label, plan_blocks
 from kerkov.tui.runtime.history import rows_from_history
 from kerkov.tui.runtime.store import (
     RULE_DENIAL_LABEL,
@@ -82,6 +83,29 @@ class RowsFromHistoryTest(unittest.TestCase):
             (tools[1].state, tools[1].error), (ToolState.FAILED, "timeout")
         )
 
+    def test_saved_metadata_restores_notes_but_never_an_old_agents_id(self):
+        rows = _rows(
+            [
+                _assistant("", ("c1", "exec", "{}"), ("c2", "delegate", "{}")),
+                _result(
+                    "c1",
+                    "exec",
+                    ToolResult(success=True, output="", metadata={"exit_code": 3}),
+                ),
+                _result(
+                    "c2",
+                    "delegate",
+                    ToolResult(
+                        success=True, output="", metadata={"agents": [{"id": "a1"}]}
+                    ),
+                ),
+            ]
+        )
+        command, delegate = [r for r in rows if isinstance(r, ToolRow)]
+        self.assertEqual(command.metadata, {"exit_code": 3})
+        self.assertEqual(delegate.metadata, {})
+        self.assertIsNone(command.elapsed)
+
     def test_a_call_with_no_saved_result_is_unknown_never_failed(self):
         messages = restore_missing_tool_results(
             [_assistant("", ("c1", "exec", '{"command": "rm x"}'))]
@@ -100,8 +124,37 @@ class RowsFromHistoryTest(unittest.TestCase):
         )
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0].state, ToolState.UNKNOWN)
-        self.assertEqual(rows[1].name, "tool")
+        self.assertEqual(rows[1].name, "read")
         self.assertEqual(rows[1].output, "other")
+
+    def test_a_result_without_replay_blocks_keeps_its_tools_rules(self):
+        saved = ToolResult(success=True, output="", metadata={"agent_ids": ["a1"]})
+        rows = _rows([_assistant("Delegating."), _result("c1", "delegate", saved)])
+        delegate = rows[1]
+        self.assertEqual((delegate.name, delegate.metadata), ("delegate", {}))
+        self.assertEqual([block.folded for block in plan_blocks(rows)], [False, False])
+
+    def test_pages_of_one_file_count_once_without_replay_blocks(self):
+        rows = _rows(
+            [
+                _result(
+                    f"c{index}",
+                    "read",
+                    ToolResult(success=True, output="x", metadata={"file_path": path}),
+                )
+                for index, path in enumerate(("/work/a", "/work/a", "/work/b"))
+            ]
+        )
+        self.assertEqual(block_label(rows), "Read 2 files")
+
+    def test_a_result_with_unreadable_metadata_keeps_its_output(self):
+        saved = _result("c1", "read", ToolResult(success=True, output="text"))
+        header, marker, output = saved.content.partition("Output:")
+        saved.content = f"{header}Metadata: {{[]: 1}}\n{marker}{output}"
+        (row,) = _rows([saved])
+        self.assertEqual(
+            (row.state, row.output, row.metadata), (ToolState.SUCCEEDED, "text", {})
+        )
 
     def test_denied_and_interrupted_notices(self):
         rows = _rows(

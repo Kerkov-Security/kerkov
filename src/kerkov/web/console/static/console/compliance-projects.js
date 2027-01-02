@@ -9,6 +9,7 @@ class ComplianceProjects {
     this.sequence = 0;
     this.context = null;
     this.selected = null;
+    this.urlEdited = false;
     this.validated = null;
     this.ready = null;
     this.cacheError = false;
@@ -23,8 +24,10 @@ class ComplianceProjects {
       this.showReady();
       this.render();
     });
+    host.el("compliance-profile-options").addEventListener("toggle", () => host.updatePrimaryAction());
     host.el("compliance-project-url").addEventListener("input", () => {
       this.deselect();
+      this.urlEdited = true;
       if (host.baselineId === "remote") host.field("profile").value = "";
       host.renderSelection();
     });
@@ -55,6 +58,7 @@ class ComplianceProjects {
     if (this.host.pendingAssessment?.projectSequence != null) this.host.stopAssessmentSetup("");
     this.sequence += 1;
     this.selected = null;
+    this.urlEdited = false;
     this.validated = null;
     this.ready = null;
     this.cacheError = false;
@@ -139,8 +143,8 @@ class ComplianceProjects {
       card.controls.replaceChildren();
       if (!this.prepare(false)) cancel();
     });
-    prepare.classList.add("inventory-primary");
     card.controls.replaceChildren(prepare, this.host.assessmentButton(card, "Cancel", () => cancel()));
+    this.host.setCardPrimary(card, prepare);
     card.moveToLatest();
   }
 
@@ -331,12 +335,30 @@ class ComplianceProjects {
     }
   }
 
+  primaryAction() {
+    const action = name => this.host.el("compliance-project-" + name);
+    if (!action("retry").hidden) return action("retry");
+    if (!action("prepare").hidden) return action("prepare");
+    if (this.host.el("compliance-advanced").open && this.host.el("compliance-profile-options").open) {
+      if (this.urlEdited && action("url").value.trim()) return action("validate");
+      if (!action("update").hidden) return action("update");
+    }
+    return null;
+  }
+
   render() {
-    this.host.el("compliance-projects").replaceChildren(...this.catalog.map(item => {
+    const sort = this.host.el("compliance-profile-sort").value;
+    const profiles = this.catalog.slice();
+    if (sort !== "default") {
+      const compare = new Intl.Collator("en", { numeric: true, sensitivity: "base" }).compare;
+      profiles.sort((a, b) => (sort === "os" && compare(a.platform, b.platform)) || compare(a.name, b.name));
+    }
+    this.host.el("compliance-projects").replaceChildren(...profiles.map(item => {
       const button = this.host.node("button", "compliance-baseline", "");
       button.type = "button";
       button.dataset.complianceProject = item.id;
       button.dataset.profileSource = "community";
+      if (item.goal) button.dataset.goal = item.goal;
       const selected = item.openscap ? item.id === this.host.baselineId
         : item.url === this.selected && this.host.baselineId === "remote";
       button.setAttribute("aria-pressed", String(selected));
@@ -351,12 +373,17 @@ class ComplianceProjects {
     const preset = this.catalog.find(item => item.openscap && item.id === this.host.baselineId);
     this.host.el("compliance-project-summary").hidden = !preset && (this.host.baselineId !== "remote" || !this.selected);
     if (preset) {
-      this.status("The first scan downloads the pinned SCAP release (about 175 MB). Later scans reuse verified content.");
+      const source = preset.release === "latest"
+        ? "New scans check for the latest stable release every six hours. The first download is about 210 MB. Fixes and rescans use the saved release."
+        : "The first scan downloads and verifies the distribution package. Later scans reuse it.";
+      this.status(`${source} Use root or noninteractive sudo for fixes.`);
       this.host.text("compliance-project-detail", [
         `${preset.publisher} · SCAP Security Guide ${preset.release}`,
         preset.url,
         preset.filename,
-        "Datastream SHA-256 " + preset.openscap.sha256,
+        preset.openscap.profile_id,
+        ...(preset.coverage ? [preset.coverage] : []),
+        preset.openscap.sha256 ? "Datastream SHA-256 " + preset.openscap.sha256 : "The scan records the verified release and file digests.",
       ].join("\n"));
     }
     const pending = this.selectionPending();
@@ -381,5 +408,6 @@ class ComplianceProjects {
     update.hidden = cancel.hidden = !updateAvailable;
     update.disabled = cancel.disabled = checking.disabled;
     if (updateAvailable) update.textContent = `Update to ${this.validated.commit.slice(0, 7)}`;
+    if (this.host.projects) this.host.updatePrimaryAction();
   }
 }

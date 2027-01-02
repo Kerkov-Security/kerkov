@@ -20,7 +20,10 @@ class ProviderSettings {
     }
     this.el("provider-test").addEventListener("click", () => this.submit("test"));
     this.el("provider-save").addEventListener("click", () => this.submit("configure"));
-    this.el("provider-login").addEventListener("click", () => this.login());
+    this.el("provider-login").addEventListener("click", () => this.login("browser"));
+    this.el("codex-plan-login").addEventListener("click", () => this.login("plan"));
+    this.el("codex-browser-use").addEventListener("click", () => this.useSignIn("browser"));
+    this.el("codex-plan-use").addEventListener("click", () => this.useSignIn("plan"));
     this.el("provider-login-cancel").addEventListener("click", () => this.cancelLogin());
     this.el("provider-login-background-cancel").addEventListener("click", () => this.cancelLogin());
     this.el("provider-login-resume").addEventListener("click", () => {
@@ -142,10 +145,19 @@ class ProviderSettings {
     this.el("provider-login-link").removeAttribute("href");
   }
 
-  login() {
+  useSignIn(signIn) {
+    if (this.locked || this.pending || this.settingsRequest || this.selected?.id !== "codex") return;
+    this.startRequest("configure", {
+      type: "provider.configure", request_id: this.panel.requestId(), provider: "codex", sign_in: signIn,
+    });
+  }
+
+  login(signIn) {
     if (this.locked || this.pending || this.settingsRequest || this.selected?.id !== "codex") return;
     this.clearLoginLink();
-    this.startRequest("login", { type: "provider.login", request_id: this.panel.requestId(), provider: "codex" });
+    const request = { type: "provider.login", request_id: this.panel.requestId(), provider: "codex" };
+    if (signIn === "plan") request.sign_in = signIn;
+    this.startRequest("login", request);
   }
 
   cancelLogin() {
@@ -177,7 +189,7 @@ class ProviderSettings {
 
   startRequest(operation, request) {
     // Correlation state deliberately excludes credentials and endpoints.
-    this.pending = { id: request.request_id, provider: request.provider, operation };
+    this.pending = { id: request.request_id, provider: request.provider, operation, signIn: request.sign_in || "browser" };
     this.notice = "";
     this.error = "";
     this.panel.resultText = "";
@@ -283,6 +295,7 @@ class ProviderSettings {
     if (!this.pending || payload.request_id !== this.pending.id || operation !== this.pending.operation
       || (type !== "provider.selection_error" && operation !== "default" && payload.provider !== this.pending.provider)) return true;
     clearTimeout(this.operationTimer);
+    const { signIn } = this.pending;
     this.pending = null;
     this.clearLoginLink();
     if (type === "provider.selection_error") {
@@ -300,6 +313,12 @@ class ProviderSettings {
         const provider = this.providers.find((item) => item.id === payload.provider);
         if (provider) {
           provider.configured = true;
+          if (provider.auth_kind === "oauth") {
+            provider.sign_in = signIn;
+            provider.label = provider.sign_in_labels?.[signIn] || provider.label;
+            provider.signed_in = [...new Set([...(provider.signed_in || []), signIn])];
+            if (payload.persisted && this.defaultSelection?.provider === provider.id) this.defaultSelection.label = provider.label;
+          }
           if (provider.auth_kind === "local") {
             provider.base_url = payload.base_url || this.el("provider-base-url").value.trim();
             this.el("provider-base-url").value = provider.base_url;
@@ -317,8 +336,10 @@ class ProviderSettings {
         }
         this.notice = payload.persisted ? "Setup saved for future sessions. Choose a model to use it here."
           : "Setup saved for this session. Choose a model to use it here.";
+        if (payload.first_sign_in) this.el("chatgpt-plan-welcome").showModal();
         this.panel.resultText = "Provider setup saved";
-        this.panel.loadCatalog();
+        // A catalog still on its way describes the setup this one replaced.
+        this.panel.loadCatalog({ supersede: true });
       } else {
         this.defaultSelection = payload.default;
         this.notice = "Default saved for future sessions.";
@@ -357,8 +378,16 @@ class ProviderSettings {
       ? "The address before /chat/completions, usually ending in /v1. Use https:// unless the server runs on the same computer as Kerkov."
       : "Use the address reachable from the computer running Kerkov.");
     this.el("provider-oauth-guidance").hidden = provider?.auth_kind !== "oauth";
-    this.el("provider-login").disabled = locked;
-    this.el("provider-login").hidden = this.pending?.operation === "login";
+    for (const [signIn, login] of [["browser", "provider-login"], ["plan", "codex-plan-login"]]) {
+      const signedIn = !!provider?.signed_in?.includes(signIn);
+      const selected = signedIn && provider.sign_in === signIn;
+      this.el(login).disabled = locked;
+      this.el(login).hidden = loginPending;
+      this.el(`codex-${signIn}-use`).disabled = locked;
+      this.el(`codex-${signIn}-use`).hidden = loginPending || !signedIn || selected;
+      this.text(`codex-${signIn}-state`, selected ? "Signed in · Used for Codex" : signedIn ? "Signed in" : "");
+      this.el(`codex-${signIn}-state`).hidden = !signedIn;
+    }
     this.el("provider-login-cancel").hidden = this.pending?.operation !== "login" || !!this.pending?.committing;
     this.el("provider-login-cancel").disabled = !!this.pending?.cancelling;
     this.el("provider-persist-row").hidden = !provider || provider.auth_kind === "oauth";
@@ -374,7 +403,7 @@ class ProviderSettings {
     this.el("provider-default").disabled = !this.canDefault();
     this.text("provider-default", this.pending?.operation === "default" ? "Saving…" : "Save as default");
     const selection = this.defaultSelection;
-    this.text("provider-default-summary", selection?.provider && selection?.model ? `Default: ${this.panel.catalogLabel(selection.provider)} / ${selection.model}` : "Save a default model from the model picker.");
+    this.text("provider-default-summary", selection?.provider && selection?.model ? `Default: ${selection.label || this.panel.catalogLabel(selection.provider)} / ${selection.model}` : "Save a default model from the model picker.");
     this.text("provider-settings-status", this.settingsRequest ? "Loading provider settings…" : this.pending?.waiting && this.panel.connected ? this.notice : this.panel.blockedReason || this.notice);
     this.text("provider-settings-error", this.error);
     this.el("provider-settings-error").hidden = !this.error;

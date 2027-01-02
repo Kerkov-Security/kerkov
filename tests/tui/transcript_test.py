@@ -31,7 +31,7 @@ from kerkov.tui.runtime.store import (
 )
 from kerkov.tui.status import StatusState
 from kerkov.tui.themes import DEFAULT_THEME, KERKOV_THEMES
-from kerkov.tui.widgets.tools.exec import ExecToolCard
+from kerkov.tui.widgets.tools.card import ToolCard
 from kerkov.tui.widgets.tools.generic import GenericToolCard
 from kerkov.tui.widgets.tools.line import ToolLine, call_summary
 from kerkov.tui.widgets.tools.registry import default_tool_renderers
@@ -134,11 +134,12 @@ class WindowTest(unittest.TestCase):
         sink = TuiOutputSink(store)
 
         async def body(app, pilot):
+            sink.start_turn()
             sink.tool_start("exec", {"command": "id"})
             await pilot.pause()
             row = store.current_tool()
             widget = app.query_one(Transcript).widget_for_row(row.id)
-            self.assertIsInstance(widget, ExecToolCard)
+            self.assertIsInstance(widget, ToolCard)
             sink.tool_succeeded(
                 "exec", ToolResult(success=True, output="uid=0", metadata={})
             )
@@ -296,13 +297,14 @@ class WindowTest(unittest.TestCase):
         for height, pages in ((36, 1), (25, 2)):
             with self.subTest(height=height, pages=pages):
                 store = TranscriptStore()
+                # Denied calls keep a line each; finished ones would fold into one.
                 store.replace_rows(
                     [
                         ToolRow(
                             store.next_id(),
                             name="read",
                             params={"file_path": f"{n}.txt"},
-                            state=ToolState.SUCCEEDED,
+                            state=ToolState.DENIED,
                         )
                         for n in range(180)
                     ]
@@ -449,7 +451,7 @@ class RendererTest(unittest.TestCase):
     def test_registry_picks_lines_cards_and_the_fallback(self):
         registry = default_tool_renderers()
         self.assertIsInstance(registry.create(ToolRow(1, name="recall")), ToolLine)
-        self.assertIsInstance(registry.create(ToolRow(2, name="exec")), ExecToolCard)
+        self.assertIsInstance(registry.create(ToolRow(2, name="exec")), ToolCard)
         self.assertIsInstance(
             registry.create(ToolRow(3, name="mcp__srv__tool")), GenericToolCard
         )
@@ -461,11 +463,18 @@ class RendererTest(unittest.TestCase):
             params={"command": "nmap  -sV\n10.0.0.5"},
             metadata={"exit_code": 2},
         )
-        card = ExecToolCard(row)
+        card = ToolCard(row)
         self.assertEqual(card.main_argument(), "nmap -sV 10.0.0.5")
         self.assertEqual(card.footer_note(), "exit 2")
         row.metadata = {"exit_code": 0}
         self.assertIsNone(card.footer_note())
+
+    def test_process_header_shows_the_command_it_runs(self):
+        params = {"action": "run", "session_id": "s1", "text": "id;\nuname  -a"}
+        row = ToolRow(1, name="process", params=params)
+        self.assertEqual(ToolCard(row).main_argument(), "run s1 id; uname -a")
+        row.params = {**params, "action": "paste"}
+        self.assertEqual(ToolCard(row).main_argument(), "paste s1")
 
     def test_line_summary_drops_the_tool_name(self):
         row = ToolRow(1, name="recall", params={"source": "nmap"})

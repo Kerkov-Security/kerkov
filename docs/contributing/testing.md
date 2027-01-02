@@ -168,8 +168,8 @@ For [#542](https://github.com/Kerkov-Security/kerkov/issues/542), a temporary
 client tested OpenAI's [plan sign-in](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)
 and [Responses API](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)
 on 25 December 2026 UTC. The experiment used `gpt-6.1-sol` and synthetic
-stationery counts. Kerkov's installed Codex provider still uses its existing
-sign-in flow.
+stationery counts, before Kerkov supported this sign-in. The browser sign-in is
+still the default.
 
 To repeat the check, use a separate client registration and an account whose
 owner agrees to spend plan usage. Verify the callback state, ID token and
@@ -189,7 +189,13 @@ after `response.completed`.
 
 In an offline control, `EngagementStore` and the Codex input converter
 preserved a synthetic reasoning block and a namespaced call through JSONL
-save and reload. Live encrypted replay remains unverified.
+save and reload.
+
+On 31 December 2026, Kerkov's own providers replayed live encrypted reasoning from
+`gpt-6.1-sol` between the browser and plan sign-ins, in both directions. Each
+accepted the other's item and answered the follow-up correctly. A tool call made
+on the plan also continued on the browser sign-in.
+
 Follow the [preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
 when choosing a tool format.
 

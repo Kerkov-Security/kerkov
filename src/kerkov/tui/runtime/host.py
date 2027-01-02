@@ -16,7 +16,7 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 from types import FrameType
-from typing import TYPE_CHECKING, Iterator, Optional
+from typing import TYPE_CHECKING, Callable, Iterator, Optional, Tuple
 
 from rich.console import RenderableType
 from rich.markup import escape
@@ -35,6 +35,7 @@ from kerkov.cli.messages.engagements_message import EngagementsMessage
 from kerkov.cli.messages.resume_message import ResumeMessage
 from kerkov.cli.messages.user_message import UserMessage
 from kerkov.cli.messages.workflow_message import WorkflowMessage
+from kerkov.core.config_manager import ConfigManager
 from kerkov.core.engagement.engagement_restore import EngagementRestoreError
 from kerkov.core.engagement.engagement_store import Engangement
 from kerkov.core.logging.logger_factory import get_logger
@@ -363,10 +364,14 @@ class TuiHost(KerkovCLI):
         *,
         clear_session_rules: bool = False,
         one_shot: bool = False,
+        approval_override: Optional[ApprovalMode] = None,
     ) -> Optional[Engangement]:
         previous_id = self.engagement_store.engagement_id
         engagement = await super().restore_engagement(
-            engagement_id, clear_session_rules=clear_session_rules, one_shot=one_shot
+            engagement_id,
+            clear_session_rules=clear_session_rules,
+            one_shot=one_shot,
+            approval_override=approval_override,
         )
         if engagement is not None:
             self._conversation_opened = True
@@ -391,7 +396,9 @@ class TuiHost(KerkovCLI):
                 self.app.show_view("session")
             return False
         try:
-            engagement = await self.restore_engagement(engagement_id)
+            engagement = await self.restore_engagement(
+                engagement_id, approval_override=self.startup_approval_mode
+            )
         except EngagementRestoreError as exc:
             self.console.print(f"[red]Could not resume:[/red] {escape(str(exc))}")
             return False
@@ -400,10 +407,7 @@ class TuiHost(KerkovCLI):
                 f"[red]Engagement '{escape(engagement_id)}' not found.[/red]"
             )
             return False
-        self.console.print(
-            f"[green]✓[/green] Resumed engagement [cyan]{escape(engagement_id)}[/cyan] "
-            f"({len(engagement.messages)} messages)"
-        )
+        self.announce_startup_resume(engagement_id, engagement)
         return True
 
     # Input ----------------------------------------------------------------
@@ -489,7 +493,7 @@ class TuiHost(KerkovCLI):
 
     def engagement_workspace_path(self) -> Optional[Path]:
         """The live conversation's run workspace; None before its first turn."""
-        engagement_id = self.engagement_store.engagement_id
+        engagement_id = self.engagement_store.recorded_id
         if engagement_id is None or not self.conversation_history:
             return None
         cached = self._workspace_path
@@ -564,19 +568,24 @@ class TuiHost(KerkovCLI):
             )
             return True
 
-    async def prompt_for_codex_login(self) -> bool:
+    async def _run_codex_login(
+        self,
+        login: Callable[[ConfigManager], Tuple[bool, str]],
+        action: str,
+        name: str,
+    ) -> bool:
         """Browser sign-in, with a wait dialog over the app while it runs."""
         app = self.app
         dialog: Optional[WaitDialog] = None
         if app is not None:
             dialog = WaitDialog(
-                "Sign in to Codex",
+                action,
                 "Complete sign-in in the browser window Kerkov opened, then "
                 "return here. Codex activates automatically.",
             )
             await app.push_screen(dialog)
         try:
-            return await super().prompt_for_codex_login()
+            return await super()._run_codex_login(login, action, name)
         finally:
             if dialog is not None:
                 # Help may be open above it; then it closes when uncovered.

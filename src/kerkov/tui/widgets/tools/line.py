@@ -8,7 +8,7 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.widgets import Static
 
-from kerkov.core.tool_call_display import summarize_call
+from kerkov.core.tool_call_display import call_label
 from kerkov.tui.runtime.store import ToolRow, ToolState
 from kerkov.tui.widgets.tools.registry import ToolRenderer, ToolWidget, safe
 
@@ -16,12 +16,8 @@ LINE_SUMMARY_WIDTH = 96
 
 
 def call_summary(row: ToolRow, width: int = LINE_SUMMARY_WIDTH) -> str:
-    """`tool(key=value, …)` without the tool name, clipped to `width`."""
-    summary = summarize_call(row.name, row.params, width + len(row.name))
-    prefix = f"{safe(row.name)}("
-    if summary.startswith(prefix) and summary.endswith(")"):
-        return summary[len(prefix) : -1]
-    return summary
+    """What the call does, clipped to `width` and without the tool's name."""
+    return call_label(row.name, row.params, width)
 
 
 class ToolLine(ToolWidget):

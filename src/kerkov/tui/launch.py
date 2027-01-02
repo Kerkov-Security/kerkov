@@ -29,7 +29,6 @@ class TuiLaunchOptions:
 
 def build_host(options: TuiLaunchOptions) -> "TuiHost":
     """The session host, with the startup overrides the CLI would apply."""
-    from kerkov.core.session.approval_mode_manager import ApprovalMode
     from kerkov.core.session.verbosity_manager import Verbosity
     from kerkov.tui.runtime.host import TuiHost
 
@@ -37,7 +36,7 @@ def build_host(options: TuiLaunchOptions) -> "TuiHost":
     if options.verbosity:
         host.verbosity_manager.set(Verbosity(options.verbosity))
     if options.approval_mode:
-        host.approval_mode_manager.set(ApprovalMode(options.approval_mode))
+        host.set_startup_approval(options.approval_mode)
     if options.continue_latest:
         host.startup_engagement_id = host.engagement_store.get_latest_engagement_id()
         if host.startup_engagement_id is None:

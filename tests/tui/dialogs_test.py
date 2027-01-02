@@ -50,6 +50,65 @@ def _open_and_drive(
 
 
 class SelectDialogTest(unittest.TestCase):
+    def test_benchmark_menu_expands_during_search_and_resets_when_cleared(self):
+        dialog = SelectDialog(
+            "Benchmark",
+            [
+                SelectOption("cis", "CIS"),
+                SelectOption("stig", "STIG"),
+                SelectOption("pci", "PCI DSS"),
+                SelectOption("other", "Other profiles"),
+                SelectOption("rhel10", "CIS Level 1 Server · RHEL 10"),
+            ],
+            match_words=True,
+            initial_count=4,
+        )
+
+        async def keys(pilot):
+            rows = dialog.query_one(OptionList)
+            search = dialog.query_one(Input)
+            self.assertEqual(rows.option_count, 4)
+            search.value = "cis rhel 10"
+            await pilot.pause()
+            self.assertEqual(rows.option_count, 1)
+            search.value = ""
+            await pilot.pause()
+            self.assertEqual(rows.option_count, 4)
+            await pilot.press("down", "down", "enter")
+
+        self.assertEqual(_open_and_drive(dialog, keys), "pci")
+
+    def test_compliance_filter_matches_all_words_in_any_order(self):
+        dialog = SelectDialog(
+            "Baseline",
+            [
+                SelectOption("nine", "CIS Level 1 Server · RHEL 9"),
+                SelectOption("ten", "CIS Level 1 Server · RHEL 10"),
+                SelectOption("level2", "CIS Level 2 Server · RHEL 10 · SSG 0.1.83"),
+                SelectOption("stig", "DISA STIG · RHEL 10"),
+            ],
+            match_words=True,
+        )
+
+        async def keys(pilot):
+            search = dialog.query_one(Input)
+            search.value = "rhel 10 missing"
+            await pilot.pause()
+            await pilot.press("enter")
+            self.assertIs(pilot.app.screen, dialog)
+            hint = dialog.query_one(".dialog-hint", Static)
+            self.assertIn("No matches", str(hint.content))
+            search.value = " rhel  10 CIS "
+            await pilot.pause()
+            self.assertEqual(dialog.query_one(OptionList).option_count, 2)
+            search.value = " rhel 10 CIS level  1 "
+            await pilot.pause()
+            self.assertEqual(dialog.query_one(OptionList).option_count, 1)
+            self.assertIn("1/4", str(hint.content))
+            await pilot.press("enter")
+
+        self.assertEqual(_open_and_drive(dialog, keys), "ten")
+
     def test_last_choice_stays_in_view_when_the_terminal_shrinks(self) -> None:
         options = [SelectOption(str(i), f"Choice {i}") for i in range(25)]
         dialog = SelectDialog("Choose", options)

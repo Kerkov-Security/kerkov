@@ -14,10 +14,17 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+import yaml
 from pydantic import ValidationError
 
 from kerkov.core.approval_types import ToolApprovalResult
-from kerkov.core.automation.ansible import ansible_binary, ssh_inventory_host
+from kerkov.core.automation.ansible import (
+    PYTHON_PREVIEW_TASK,
+    ansible_binary,
+    bundled_playbook,
+    compliance_python_bootstrap,
+    ssh_inventory_host,
+)
 from kerkov.core.automation.profiles import (
     ProfileStore,
     file_digest,
@@ -36,7 +43,7 @@ from kerkov.core.compliance.community_fixes import (
 )
 from kerkov.core.compliance.custom_profiles import CustomProfileStore
 from kerkov.core.compliance.openscap import datastream_bytes
-from kerkov.core.compliance.review import ReviewEvidence
+from kerkov.core.compliance.review import ReviewEvidence, scap_verification_summary
 from kerkov.core.compliance.role_collections import (
     prepare_role_collections,
     verify_role_collections,
@@ -45,6 +52,7 @@ from kerkov.core.compliance.scap_catalog import (
     prepare_scap_playbook,
     prepare_scap_preset,
     read_scap_playbook,
+    resolve_scap_release,
     scap_preset,
 )
 from kerkov.core.compliance.scap_fixes import failed_scap_rules, plan_scap_fixes
@@ -74,6 +82,35 @@ from kerkov.tools.compliance_scan_tool import ComplianceScanParams, ComplianceSc
 
 logger = get_logger(__name__)
 PERSISTENCE_FAILURE = "Run history could not be saved. Review local evidence and storage availability before starting further changes."
+_PACKAGE_PREVIEW_TASK = "Kerkov | Preview requires package installation first"
+_PREREQUISITES_ONLY = (
+    "Install missing prerequisites only. Preview again before applying fixes."
+)
+
+
+def _prerequisites_only(result: dict[str, Any]) -> bool:
+    return any(
+        task.get("task") in {PYTHON_PREVIEW_TASK, _PACKAGE_PREVIEW_TASK}
+        for task in result.get("changed_tasks", [])
+    )
+
+
+def _successful_check(record: dict[str, Any]) -> bool:
+    result = record.get("remediation")
+    plan = record["plan"]
+    files = plan.get("files")
+    if (
+        not isinstance(result, dict)
+        or result.get("success") is not True
+        or result.get("check") is not True
+        or not isinstance(files, dict)
+        or not files.get("playbook")
+    ):
+        return False
+    # Preserve simple previews with the digest recorded only in the plan.
+    if "playbook_sha256" not in result:
+        return "prerequisites" not in plan and "community_fix" not in plan
+    return result["playbook_sha256"] == files["playbook"]
 
 
 def controller_blockers(config: ConfigManager) -> list[str]:
@@ -103,14 +140,14 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         )
         if request.baseline_id and self.baseline is None:
             raise ValueError("Unknown compliance baseline")
-        if request.scan.openscap and (
+        if (request.scan.openscap or request.scap_preset_id is not None) and (
             self.baseline
             or (request.action != "assess" and not request.scap_fixes_of)
             or request.remediation
             or request.bootstrap_python
         ):
             raise ValueError(
-                "A SCAP datastream supports assessment only without a saved PCI DSS fix plan"
+                "A SCAP datastream supports assessment only without a saved catalog fix plan"
             )
         if request.custom_profile and (
             request.action != "assess"
@@ -126,14 +163,23 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 "A custom profile supports assessment only with its saved checks"
             )
         self.scap_preset = scap_preset(request.scap_preset_id)
+        self.scap_offline = False
         if request.scap_preset_id is not None and (
             self.scap_preset is None
-            or request.scan.openscap is None
+            or request.scan.inputs_file is not None
             or request.scan.profile != self.scap_preset.filename
-            or request.scan.openscap.model_dump() != self.scap_preset.settings()
+            or not self._valid_catalog_settings(request)
         ):
             raise ValueError(
                 "The SCAP settings do not match the selected catalog profile"
+            )
+        if request.scap_selection and (
+            request.action != "preview"
+            or not request.scap_fixes_of
+            or request.scap_rule_ids is not None
+        ):
+            raise ValueError(
+                "Automatic selection requires an OpenSCAP preview without individual rules"
             )
         if request.scap_fixes_of and (
             self.scap_preset is None
@@ -142,7 +188,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             or (request.scan.user != "root" and not request.scan.sudo)
         ):
             raise ValueError(
-                "PCI DSS fixes require a saved catalog assessment and root or sudo access"
+                "OpenSCAP fixes require a saved catalog assessment and root or sudo access"
             )
         if (
             request.scap_fixes_of
@@ -150,10 +196,10 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             and not request.scap_rule_ids
         ):
             raise ValueError(
-                "Select individual PCI DSS checks and preview them before applying fixes"
+                "Select individual OpenSCAP checks and preview them before applying fixes"
             )
         if request.scap_rule_ids is not None and not request.scap_fixes_of:
-            raise ValueError("Choose PCI DSS rules from a saved catalog assessment")
+            raise ValueError("Choose OpenSCAP rules from a saved catalog assessment")
         if (
             request.community_fix_id is not None
             or request.community_fixes_of is not None
@@ -187,6 +233,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         self.scan = request.scan.model_dump()
         self.scan["max_controls"] = 200
         self.remediation: dict[str, Any] | None = None
+        self._plan_paths: dict[str, Path] = {}
         self.pending: str | None = None
         self.remediation_attempted = False
         self.failed = False
@@ -198,6 +245,18 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         self._persistence_failed = False
         self._remembered = False
         self._writer: asyncio.Task[None] | None = None
+
+    def _valid_catalog_settings(self, request: WorkflowRequest) -> bool:
+        assert self.scap_preset is not None
+        settings = request.scan.openscap
+        if self.scap_preset.latest and not (
+            request.assessment_of or request.scap_fixes_of
+        ):
+            # Only the controller can resolve an upstream release for a new assessment.
+            return settings is None
+        return settings is not None and self.scap_preset.matches_settings(
+            settings.model_dump()
+        )
 
     @property
     def saved_evidence_preview(self) -> bool:
@@ -242,6 +301,66 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         if self._writer is not None:
             await asyncio.shield(self._writer)
 
+    def _load_preview(self) -> dict[str, Any]:
+        if not self.request.preview_id:
+            raise ValueError(
+                "Preview changes and review the saved plan before applying"
+            )
+        preview = self.store.load(self.request.preview_id)
+        reviewed = WorkflowRequest.model_validate(preview["request"])
+        if (
+            preview.get("status") != "previewed"
+            or reviewed.action != "preview"
+            or reviewed.signature() != preview.get("signature")
+            or preview.get("signature") != self.request.signature()
+            or not isinstance(preview.get("plan"), dict)
+        ):
+            raise ValueError(
+                "The preview does not match these settings or files. Preview again before applying"
+            )
+        # OpenSCAP previews select fixes from saved evidence without a check run.
+        if not self.request.scap_fixes_of and not _successful_check(preview):
+            raise ValueError(
+                "A successful check-mode preview is required before applying changes"
+            )
+        return preview
+
+    async def _resolve_benchmark(
+        self, previous: dict[str, Any] | None, interrupt: InterruptHandle | None
+    ) -> None:
+        assert self.scap_preset is not None
+        source = previous["plan"].get("scap_source") if previous else None
+        if previous and not isinstance(source, dict):
+            raise ValueError("Missing release details. Start a new assessment.")
+        resolve = resolve_scap_release(
+            Path(self.context.config.compliance_projects_dir), self.scap_preset, source
+        )
+        resolved, self.scap_offline = (
+            await run_cancellable(resolve, interrupt.interrupt_requested)
+            if interrupt is not None
+            else await resolve
+        )
+        self.scap_preset = resolved
+        settings = resolved.settings()
+        if previous:
+            if self.scan["openscap"] != settings:
+                raise ValueError("The saved assessment does not match its SCAP release")
+            return
+        self.request = WorkflowRequest.model_validate(
+            {
+                **self.request.model_dump(),
+                "scan": {**self.request.scan.model_dump(), "openscap": settings},
+            }
+        )
+        self.scan["openscap"] = settings
+        self.record.update(
+            request=self.request.model_dump(), signature=self.request.signature()
+        )
+        if self.scap_offline:
+            self.output.warning(
+                f"Update unavailable for this profile. Using verified ComplianceAsCode {resolved.source()['release']} from cache."
+            )
+
     async def prepare(self, interrupt: InterruptHandle | None = None) -> None:
         blockers = controller_blockers(self.context.config)
         if blockers:
@@ -267,7 +386,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         )
         if error:
             raise ValueError(error)
-        previous = None
+        previous = saved = None
         source_id = (
             self.request.assessment_of
             or self.request.scap_fixes_of
@@ -308,10 +427,14 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 self.baseline = plan["baseline"]
             if self.request.scap_fixes_of and previous["status"] != "attention":
                 raise ValueError(
-                    "Choose a completed PCI DSS assessment with failed checks"
+                    "Choose a completed OpenSCAP assessment with failed checks"
                 )
+            saved = previous.get("after") or previous.get("before")
             if self.request.assessment_of or self.saved_evidence_preview:
-                self.record["before"] = previous.get("after") or previous.get("before")
+                self.record["before"] = saved
+        preview = None
+        if self.request.action == "apply":
+            preview = await asyncio.to_thread(self._load_preview)
         scap_source = None
         if self.scap_preset and previous is None:
             if not ansible_binary():
@@ -319,10 +442,19 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 raise ValueError(
                     "Install Ansible on the controller; run kerkov setup ansible for guidance"
                 )
+            package = self.scap_preset.package
+            source = f"{package.publisher} RPM" if package else "upstream release"
             self.record["detail"] = (
-                "Preparing the pinned SCAP benchmark. The first scan downloads the upstream release."
+                "Checking for the latest stable ComplianceAsCode release and verifying the benchmark."
+                if self.scap_preset.latest
+                else f"Preparing the pinned SCAP benchmark. The first scan downloads the {source}."
             )
             self.publish()
+        if self.scap_preset and self.scap_preset.latest:
+            await self._resolve_benchmark(previous, interrupt)
+        if self.scap_preset and (self.request.scap_fixes_of or saved):
+            self._check_scap_evidence(saved or {})
+        if self.scap_preset and previous is None:
             prepare = prepare_scap_preset(
                 Path(self.context.config.compliance_projects_dir), self.scap_preset
             )
@@ -336,31 +468,30 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             assert self.scap_preset is not None
             prepare_fixes = prepare_scap_playbook(
                 Path(self.context.config.compliance_projects_dir),
-                self.scap_preset.major,
+                self.scap_preset,
             )
             scap_playbook = (
                 await run_cancellable(prepare_fixes, interrupt.interrupt_requested)
                 if interrupt is not None
                 else await prepare_fixes
             )
-        preview = None
-        if self.request.action == "apply":
-            if not self.request.preview_id:
-                raise ValueError(
-                    "Preview changes and review the saved plan before applying"
-                )
-            preview = await asyncio.to_thread(self.store.load, self.request.preview_id)
-            if (
-                preview.get("status") != "previewed"
-                or preview.get("signature") != self.request.signature()
-                or not isinstance(preview.get("plan"), dict)
-            ):
-                raise ValueError(
-                    "The preview does not match these settings or files. Preview again before applying"
-                )
         await asyncio.to_thread(
             self._prepare_files, rows, previous, scap_source, scap_playbook, preview
         )
+        if self.request.scap_selection:
+            # Bind the saved preview and Apply to exactly this set of rule IDs.
+            # Reopening the result must never re-evaluate the automatic choice.
+            selected = self.record["plan"]["scap_fixes"]["selected"]
+            self.request = WorkflowRequest.model_validate(
+                {
+                    **self.request.model_dump(),
+                    "scap_selection": None,
+                    "scap_rule_ids": selected or None,
+                }
+            )
+            self.record.update(
+                request=self.request.model_dump(), signature=self.request.signature()
+            )
         if self.request.community_fix_id:
             self.record["detail"] = (
                 "Preparing the pinned Ansible collections for the community role."
@@ -436,7 +567,13 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             )
         if preview and any(
             preview.get("plan", {}).get(key) != self.record["plan"].get(key)
-            for key in ("fingerprint", "image", "community_collections")
+            for key in (
+                "fingerprint",
+                "files",
+                "image",
+                "community_collections",
+                "scap_source",
+            )
         ):
             raise ValueError(
                 "The preview does not match these settings or files. Preview again before applying"
@@ -444,7 +581,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         self.record.update(
             stage="preview" if self.saved_evidence_preview else "assessment",
             detail=(
-                "Prepared the plan from saved PCI DSS evidence."
+                "Prepared the plan from saved OpenSCAP evidence."
                 if self.saved_evidence_preview
                 else "Ready for approved assessment. Target authentication, privileges and applicability remain unverified."
             ),
@@ -546,6 +683,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             if previous["plan"].get("profile_bundle", {}).get("source") == verified:
                 bundle["source"] = verified
         community_fix = None
+        prerequisites = None
         if self.request.action != "assess":
             alias = "selected_asset"
             groups: dict[str, Any] = {}
@@ -590,7 +728,28 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 variables = [
                     str(local_file(v, self.workspace)) for v in params.vars_files
                 ]
-            files["playbook"] = file_digest(playbook)
+            if self.request.bootstrap_python or self.request.community_fix_id in {
+                "rhel9-stig",
+                "os_hardening",
+            }:
+                prerequisites = self._stage_prerequisites(directory, playbook, preview)
+                files.update(
+                    {name: file_digest(path) for name, path in self._plan_paths.items()}
+                )
+                if community_fix:
+                    community_fix["wrapper_sha256"] = files["playbook"]
+                elif not self.baseline and (playbook.parent / "collections").exists():
+                    files["project_collections"] = snapshot_profile(
+                        playbook.parent / "collections",
+                        directory / "collections",
+                        self.workspace,
+                        set(),
+                    )
+                playbook = self._plan_paths[
+                    "prerequisites" if prerequisites["only"] else "playbook"
+                ]
+            else:
+                files["playbook"] = file_digest(playbook)
             for variable in variables:
                 files[variable] = file_digest(Path(variable))
             host = ssh_inventory_host(
@@ -613,7 +772,6 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 limit=alias,
                 vars_files=variables,
                 check=self.request.action == "preview",
-                bootstrap_python=self.request.bootstrap_python,
             ).model_dump()
             if community_fix:
                 self.remediation["timeout_seconds"] = 1800
@@ -673,6 +831,85 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 changes="The entire community role runs and may change settings beyond the failed checks. Check mode can also make changes.",
                 coverage="Review the role's OS support and configuration before approval.",
             )
+        if prerequisites:
+            plan = self.record["plan"]
+            plan["prerequisites"] = prerequisites
+            if prerequisites["only"]:
+                plan["changes"] = _PREREQUISITES_ONLY
+            else:
+                plan["changes"] = (
+                    f"Apply installs missing {prerequisites['name']} first. "
+                    + plan["changes"]
+                )
+                if self.request.community_fix_id == "rhel9-stig":
+                    plan["changes"] += (
+                        " On GNOME hosts, Kerkov writes the role's login banner to "
+                        "the text key and repairs stray paragraphs from version 2.9.1."
+                    )
+
+    def _stage_prerequisites(
+        self, directory: Path, source: Path, preview: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        guard = None
+        if self.request.bootstrap_python:
+            prep = compliance_python_bootstrap(directory)
+            guard = "kerkov_python_preview is skipped"
+            name = "Python 3"
+        elif self.request.community_fix_id == "os_hardening":
+            prep = directory / "devsec_linux_prerequisites.yml"
+            shutil.copyfile(bundled_playbook(prep.stem), prep)
+            name = "auditd restart helpers on RHEL 9 and 10 family hosts"
+        else:
+            prep = directory / "rhel9_stig_prerequisites.yml"
+            shutil.copyfile(bundled_playbook(prep.stem), prep)
+            guard = "kerkov_stig_package_preview is skipped"
+            name = "RHEL 9 STIG packages"
+        # Ansible resolves pinned collections relative to the entry playbook.
+        root = source.parent if self.request.community_fix_id else directory
+        # Stable relative imports keep the plan identical across fresh run directories.
+        entry = (
+            str(source.relative_to(root))
+            if source.is_relative_to(root)
+            else str(source)
+        )
+        if any(token in entry for token in ("{{", "{%", "{#")):
+            raise ValueError("The reviewed playbook path cannot contain a template")
+        wrapper = root / "remediation.yml"
+        if wrapper.exists() or wrapper.is_symlink():
+            raise ValueError("Unexpected file at the remediation wrapper path")
+        plays: list[dict[str, Any]] = [
+            {"ansible.builtin.import_playbook": os.path.relpath(prep, root)}
+        ]
+        role: dict[str, Any] = {"ansible.builtin.import_playbook": entry}
+        if guard:
+            role["when"] = guard
+        if self.request.community_fix_id == "rhel9-stig":
+            # The pinned 2.9.1 task writes multiline text to the boolean enable
+            # key. Replace that task only, leaving 271010 to enable the banner.
+            role["vars"] = {"rhel_09_171011": False}
+            banner = bundled_playbook("rhel9_stig_banner")
+            plays.extend(yaml.safe_load(banner.read_text(encoding="utf-8")))
+        plays.append(role)
+        wrapper.write_text(json.dumps(plays), encoding="utf-8")
+        self._plan_paths = {
+            "prerequisites": prep,
+            "source_playbook": source,
+            "playbook": wrapper,
+        }
+        only = False
+        if preview:
+            result = preview.get("remediation") or {}
+            only = _prerequisites_only(result)
+            if (
+                result.get("success") is not True
+                or result.get("check") is not True
+                or result.get("playbook_sha256") != file_digest(wrapper)
+                or result.get("prerequisites_only") is not only
+            ):
+                raise ValueError(
+                    "Preview the current prerequisites and playbook again before applying"
+                )
+        return {"name": name, "only": only, "source_playbook": str(source)}
 
     def _prepare_community_role(
         self,
@@ -703,12 +940,11 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             if (
                 not isinstance(reviewed, dict)
                 or not isinstance(result, dict)
-                or preview["request"].get("action") != "preview"
-                or WorkflowRequest.model_validate(preview["request"]).signature()
-                != preview["signature"]
-                or result.get("success") is not True
-                or result.get("check") is not True
-                or result.get("playbook_sha256") != reviewed.get("playbook_sha256")
+                or result.get("playbook_sha256") != preview["plan"]["files"]["playbook"]
+                or reviewed.get("playbook_sha256")
+                != preview["plan"]["files"].get(
+                    "source_playbook", preview["plan"]["files"]["playbook"]
+                )
                 or reviewed.get("id") != self.request.community_fix_id
                 or reviewed.get("source_report_sha256") != assessment["report_sha256"]
             ):
@@ -791,7 +1027,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         files["profile_sha256"] = settings.sha256
         self.record["plan"] = {
             "fingerprint": hashlib.sha256(
-                json.dumps(files, sort_keys=True).encode()
+                json.dumps([files, settings.profile_id], sort_keys=True).encode()
             ).hexdigest(),
             "files": files,
             "engine": "openscap",
@@ -802,6 +1038,22 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         }
         if self.scap_preset:
             self.record["plan"]["scap_source"] = self.scap_preset.source()
+            if self.scap_offline:
+                self.record["plan"]["scap_offline"] = True
+
+    def _check_scap_evidence(self, assessment: dict[str, Any]) -> None:
+        assert self.scap_preset is not None
+        # Several benchmarks share the same datastream and therefore its digest.
+        if (
+            assessment.get("profile_sha256") != self.scap_preset.sha256
+            or assessment.get("profile_name") != self.scap_preset.profile_id
+            or assessment.get("target")
+            != {name: self.scan[name] for name in ("host", "user", "port")}
+            or assessment.get("sudo") != self.request.scan.sudo
+        ):
+            raise ValueError(
+                "The saved OpenSCAP evidence does not match this host and profile"
+            )
 
     def _prepare_scap_remediation(
         self,
@@ -813,27 +1065,33 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         assert self.scap_preset is not None
         scan = self.request.scan
         before = source.get("after") or source.get("before") or {}
-        if (
-            before.get("profile_sha256") != self.scap_preset.sha256
-            or before.get("target")
-            != {name: self.scan[name] for name in ("host", "user", "port")}
-            or before.get("sudo") != scan.sudo
-        ):
-            raise ValueError(
-                "The saved PCI DSS evidence does not match this host and profile"
-            )
         playbook = directory / "remediate.yml"
         uses_sudo = scan.sudo and scan.user != "root"
         fixes = plan_scap_fixes(
             workspace=self.workspace,
             evidence=self._evidence,
             assessment=before,
-            pinned_playbook=read_scap_playbook(pinned_playbook, self.scap_preset.major),
+            pinned_playbook=read_scap_playbook(pinned_playbook, self.scap_preset),
             destination=playbook,
             selected=self.request.scap_rule_ids,
             ssh_user=scan.user,
             uses_sudo=uses_sudo,
+            os_id=self.scap_preset.os_id,
+            os_major=self.scap_preset.major,
+            automatic=self.request.scap_selection == "automatic",
         )
+        if (
+            self.request.scap_selection == "automatic"
+            and source["request"]["action"] == "apply"
+            and (
+                not source.get("after")
+                or not fixes["selected"]
+                or fixes["selected"] != source.get("scap_followup")
+            )
+        ):
+            raise ValueError(
+                "The new automatic fixes do not match the verified rescan. Reassess the host."
+            )
         if fixes["selected"]:
             host = ssh_inventory_host(
                 scan.host,
@@ -858,14 +1116,18 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 timeout_seconds=1800,
             ).model_dump()
         elif self.request.action == "apply":
-            raise ValueError("No reviewed PCI DSS fixes are available to apply")
-        fingerprint_parts: list[Any] = [files, fixes["source_sha256"]]
+            raise ValueError("No reviewed OpenSCAP fixes are available to apply")
+        fingerprint_parts: list[Any] = [
+            files,
+            self.scap_preset.profile_id,
+            fixes["source_sha256"],
+        ]
         if fixes["modules"]:
             fingerprint_parts.append(fixes["modules"])
         self.record["plan"].update(
             scap_fixes=fixes,
             remediation=self.remediation,
-            changes="Pinned PCI DSS tasks for the selected failed checks.",
+            changes=f"Pinned {self.scap_preset.name} tasks for the selected failed checks.",
             fingerprint=hashlib.sha256(
                 json.dumps(fingerprint_parts, sort_keys=True).encode()
             ).hexdigest(),
@@ -1015,7 +1277,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
 
     def _check_call(self, tool: BaseTool, params: dict) -> str | None:
         if self.saved_evidence_preview:
-            return "This PCI DSS preview uses saved evidence without executing tools"
+            return "This OpenSCAP preview uses saved evidence without executing tools"
         if tool.name in {"ledger", "recall"}:
             return None
         if tool.name == "read":
@@ -1124,7 +1386,14 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         for name, digest in plan["files"].items():
             if name == "profile_sha256":
                 continue
-            if name in {"known_hosts_file", "inputs_file"}:
+            if name == "project_collections":
+                root = self.store.root / self.record["id"] / "collections"
+                if snapshot_profile(root, None, self.workspace, set()) != digest:
+                    raise ValueError("The reviewed playbook collections changed")
+                continue
+            if name in self._plan_paths:
+                path = str(self._plan_paths[name])
+            elif name in {"known_hosts_file", "inputs_file"}:
                 path = self.scan[name]
             elif name in {"playbook", "inventory"}:
                 path = self.remediation[name] if self.remediation else ""
@@ -1142,6 +1411,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 plan["files"]["profile_sha256"],
             )
         if self.request.scap_fixes_of and scan_profile is None:
+            self._check_scap_evidence(self.record["before"])
             fixes = plan["scap_fixes"]
             verify_scap_modules(self.store.root / self.record["id"], fixes["modules"])
             selected = set(fixes["selected"])
@@ -1149,7 +1419,7 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 self._evidence, self.workspace, self.record["before"]
             )
             if not selected or not selected <= current:
-                raise ValueError("The selected PCI DSS findings have changed")
+                raise ValueError("The selected OpenSCAP findings have changed")
 
     def result(self, name: str, result: ToolResult) -> None:
         if self.pending != name:
@@ -1249,6 +1519,16 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 self.record["detail"] = self._failure_detail = detail
         elif name == "ansible":
             self.record["remediation"] = {**metadata, "success": result.success}
+            prerequisites = self.record["plan"].get("prerequisites")
+            if prerequisites:
+                if (
+                    result.success
+                    and self.request.action == "preview"
+                    and _prerequisites_only(metadata)
+                ):
+                    prerequisites["only"] = True
+                    self.record["plan"]["changes"] = _PREREQUISITES_ONLY
+                self.record["remediation"]["prerequisites_only"] = prerequisites["only"]
             if not result.success:
                 self.failed = True
                 self.record["detail"] = (
@@ -1282,11 +1562,42 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
             )
         )
         task = asyncio.current_task()
+        cancelled: asyncio.CancelledError | None = None
+
+        def stopping() -> bool:
+            return (
+                cancelled is not None
+                or interrupt.interrupt_requested.is_set()
+                or self.context.closed()
+                or bool(task and task.cancelling())
+            )
+
         if (
-            interrupt.interrupt_requested.is_set()
-            or self.context.closed()
-            or (task and task.cancelling())
+            self.request.scap_fixes_of
+            and self.request.action == "apply"
+            and self.remediation_attempted
+            and before
+            and after
+            and not stopping()
         ):
+            try:
+                summary = await asyncio.to_thread(
+                    scap_verification_summary, self.workspace, record, self._evidence
+                )
+            except asyncio.CancelledError as exc:
+                # Persist the interrupted Apply before propagating a disconnect.
+                cancelled = exc
+            except (OSError, ValueError):
+                if not stopping():
+                    record["scap_verification"] = [
+                        "Rule comparison unavailable. Check the saved assessment evidence."
+                    ]
+            else:
+                if not stopping():
+                    record["scap_verification"] = summary.lines
+                    if summary.followup and not self.failed and not self.blocked:
+                        record["scap_followup"] = summary.followup
+        if stopping():
             status, detail = (
                 "interrupted",
                 "Run interrupted. Changes may have occurred; reassess before retrying remediation.",
@@ -1298,22 +1609,40 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
         elif self.saved_evidence_preview and "scap_fixes" in record["plan"]:
             status, detail = (
                 "previewed",
-                "PCI DSS fix plan ready. Review the selected changes before applying.",
+                "OpenSCAP fix plan ready. Review the selected changes before applying.",
             )
+            fixes = record["plan"]["scap_fixes"]
+            if fixes.get("automatic") and not fixes["selected"]:
+                detail = "No automatic fixes are available. Review the failed checks. No changes were made."
         elif not self.assessment_count:
             status, detail = (
                 "incomplete",
                 "No verified assessment was received. Review workflow details.",
             )
         elif self.request.action == "preview" and record["remediation"]:
-            status, detail = (
-                "previewed",
-                "Preview completed. Review the plan and control outcomes before applying. Check mode may have made changes.",
-            )
+            if not _successful_check(record):
+                status, detail = (
+                    "incomplete",
+                    "Could not confirm check mode for the reviewed playbook. Review the logs and preview again.",
+                )
+            elif record["remediation"].get("prerequisites_only"):
+                status = "previewed"
+                name = record["plan"]["prerequisites"]["name"]
+                detail = f"Missing {name}. Apply installs prerequisites only. Preview again to review the fixes."
+            else:
+                status, detail = (
+                    "previewed",
+                    "Preview completed. Review the plan and control outcomes before applying. Check mode may have made changes.",
+                )
         elif self.request.action == "apply" and record["remediation"] and not after:
             status, detail = (
                 "incomplete",
                 "Remediation ran, but follow-up verification is missing. Reassess before further changes.",
+            )
+        elif after and (record["remediation"] or {}).get("prerequisites_only"):
+            status, detail = (
+                "attention",
+                "Prerequisites are ready. Preview the fixes again before applying them.",
             )
         elif self.request.scan.openscap and openscap_passed:
             status, detail = (
@@ -1331,15 +1660,16 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                 "All selected baseline checks passed. This is not overall certification.",
             )
         elif (
-            self.request.community_fix_id
+            (self.request.community_fix_id or self.request.scap_fixes_of)
             and before
             and before["counts"]["failed"] == 0
             and not self.remediation_attempted
         ):
+            source = "role" if self.request.community_fix_id else "playbook"
             status, detail = (
                 "attention",
                 "The latest assessment found no failed checks, but some results "
-                "are inconclusive. The role did not run. Review the assessment evidence.",
+                f"are inconclusive. The {source} did not run. Review the assessment evidence.",
             )
         elif self.request.action == "assess" or after:
             status, detail = (
@@ -1364,6 +1694,11 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                     if self.request.action == "preview"
                     else " The role deferred a required reboot. Rescan after the planned reboot."
                 )
+                if (
+                    self.request.action == "apply"
+                    and self.request.community_fix_id == "rhel9-stig"
+                ):
+                    notice += " Run systemctl --failed after reboot to check for failures such as irqbalance."
             record["remediation"]["role_warnings"] = {**warnings, "notice": notice}
             detail = f"{detail} {notice}"
         record.update(status=status, stage="finished", detail=detail)
@@ -1384,6 +1719,8 @@ class ComplianceRun(ApprovalStrategy, WorkflowRun):
                     "The compliance result could not be saved to conversation history. "
                     "Check the run record before relying on it after resume."
                 )
+        if cancelled is not None:
+            raise cancelled
 
 
 def merge_history(

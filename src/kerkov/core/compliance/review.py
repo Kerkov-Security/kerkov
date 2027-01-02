@@ -6,7 +6,7 @@ import hashlib
 import json
 from html import escape
 from pathlib import Path
-from typing import Any, Literal, Mapping
+from typing import Any, Literal, Mapping, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -198,18 +198,24 @@ def _control_priority(control: dict[str, Any]) -> float | None:
     return control.get("impact")
 
 
+def _comparable_apply(record: dict[str, Any]) -> bool:
+    before, after = record.get("before") or {}, record.get("after") or {}
+    return (
+        record["request"]["action"] == "apply"
+        and bool(before.get("profile_sha256"))
+        and before["profile_sha256"] == after.get("profile_sha256")
+        and before.get("profile_name") == after.get("profile_name")
+        and bool(before.get("target"))
+        and before["target"] == after.get("target")
+        and before.get("sudo") == after.get("sudo")
+        and before.get("engine") == after.get("engine")
+    )
+
+
 def _new_failures(
     record: dict[str, Any], controls: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    before, after = record.get("before") or {}, record.get("after") or {}
-    if (
-        record["request"]["action"] != "apply"
-        or not before.get("profile_sha256")
-        or before["profile_sha256"] != after.get("profile_sha256")
-        or not before.get("target")
-        or before["target"] != after.get("target")
-        or before.get("engine") != after.get("engine")
-    ):
+    if not _comparable_apply(record):
         return []
     return [
         control
@@ -218,6 +224,84 @@ def _new_failures(
         and control["before"] not in {"failed", "unassessed"}
         and control.get("before_xccdf_result") != "notselected"
     ]
+
+
+class ScapVerification(NamedTuple):
+    lines: list[str]
+    followup: list[str]
+
+
+def scap_verification_summary(
+    workspace: Path, record: dict[str, Any], evidence: ReviewEvidence
+) -> ScapVerification:
+    """Compare complete reports before limiting the examples shown in the run."""
+    if not _comparable_apply(record) or record["before"].get("engine") != "openscap":
+        raise ValueError("Verification requires the same host and profile")
+    reports = {}
+    for phase in ("before", "after"):
+        saved = record[phase]
+        report, _ = evidence.load(workspace, saved)
+        if report["counts"] != saved["counts"]:
+            raise ValueError("OpenSCAP counts do not match the saved evidence")
+        reports[phase] = report
+    controls = control_comparison(reports)
+    selected = set(record["plan"]["scap_fixes"]["selected"])
+    reviewed = [c for c in controls if c["control_id"] in selected]
+    if len(reviewed) != len(selected) or any(
+        c.get("before_xccdf_result") != "fail" for c in reviewed
+    ):
+        raise ValueError("Selected checks do not match the pre-apply assessment")
+    passed = sum(c.get("after_xccdf_result") == "pass" for c in reviewed)
+    failed = sum(c.get("after_xccdf_result") == "fail" for c in reviewed)
+    unconfirmed = len(reviewed) - passed - failed
+    new = _new_failures(record, controls)
+    new_status = f"New failures · {len(new)}"
+    if new:
+        regressed = sum(c.get("before_xccdf_result") == "pass" for c in new)
+        applicable = sum(c.get("before_xccdf_result") == "notapplicable" for c in new)
+        other = len(new) - regressed - applicable
+        new_status += f" ({regressed} previously passed, {applicable} newly applicable"
+        if other:
+            new_status += f", {other} other"
+        new_status += ")"
+
+    def examples(rows: list[dict[str, Any]]) -> list[str]:
+        lines = []
+        for row in rows[:3]:
+            name = row.get("title") or row["control_id"].removeprefix(
+                "xccdf_org.ssgproject.content_rule_"
+            )
+            before = row["before_xccdf_result"]
+            after = row.get("after_xccdf_result", "unassessed")
+            if before == "notapplicable":
+                before = "not applicable"
+            lines.append(f"{name[:160]} · {before} → {after}")
+        if len(rows) > 3:
+            lines.append(f"Plus {len(rows) - 3} more in the full results.")
+        return lines
+
+    lines = [
+        f"Selected checks · {passed} passed, {failed} still failed, {unconfirmed} unconfirmed.",
+        *examples(reviewed),
+        new_status,
+        *examples(new),
+    ]
+    eligible = set(record["plan"]["scap_fixes"].get("automatic_candidates", []))
+    remaining = {
+        c["control_id"] for c in controls if c.get("after_xccdf_result") == "fail"
+    } & eligible
+    newly_applicable = {
+        c["control_id"] for c in new if c.get("before_xccdf_result") == "notapplicable"
+    }
+    if (
+        selected
+        and passed == len(selected)
+        and not reports["after"]["counts"]["error"]
+        and len(new) == len(newly_applicable)
+        and remaining <= newly_applicable
+    ):
+        return ScapVerification(lines, sorted(remaining))
+    return ScapVerification(lines, [])
 
 
 def browse_controls(

@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -64,10 +65,11 @@ class ToolApprovalCliHelper:
                     f"Could not load workspace approvals from {approvals_file}: {exc}"
                 )
 
-    def clear_session_rules(self) -> None:
+    def clear_session_rules(self, *, keep_workspace: bool = False) -> None:
         self._rules_engine.clear_session_rules()
-        self._rules_engine.set_workspace_rules([])
-        self._workspace_approvals_path = None
+        if not keep_workspace:
+            self._rules_engine.set_workspace_rules([])
+            self._workspace_approvals_path = None
 
     async def get_tool_usage_approval(
         self,
@@ -153,7 +155,14 @@ class ToolApprovalCliHelper:
         requester: Optional[str] = None,
     ) -> ToolApprovalResult:
         """Display approval box and get user response."""
-        async with self._prompt_lock:
+        # AttachedAgentReview already owns the terminal. Always claim it before
+        # the prompt lock so an agent and the main turn cannot deadlock.
+        terminal = (
+            self.input_manager.takeover(interruptible=True)
+            if requester is None
+            else nullcontext()
+        )
+        async with terminal, self._prompt_lock:
             return await self._ask(tool, parameters, requester)
 
     async def _ask(
@@ -231,8 +240,9 @@ class ToolApprovalCliHelper:
             try:
                 user_msg = (
                     await self.input_manager.get_line(
-                        "<style fg='gray'>Reason (optional, press Enter to skip):</style> ",
+                        "<style fg='gray'>Reason (optional, Esc to skip):</style> ",
                         transient=True,
+                        skip_on_escape=True,
                     )
                 ).strip()
             except EOFError:

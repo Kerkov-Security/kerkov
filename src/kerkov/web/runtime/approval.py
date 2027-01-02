@@ -131,10 +131,11 @@ class WebApprovalStrategy(ApprovalStrategy):
         self._workspace_approvals_path = approvals_file
         self._rules_engine.set_workspace_rules(rules)
 
-    def clear_session_rules(self) -> None:
+    def clear_session_rules(self, *, keep_workspace: bool = False) -> None:
         self._rules_engine.clear_session_rules()
-        self._rules_engine.set_workspace_rules([])
-        self._workspace_approvals_path = None
+        if not keep_workspace:
+            self._rules_engine.set_workspace_rules([])
+            self._workspace_approvals_path = None
 
     async def approve(self, tool: BaseTool, params: dict) -> ToolApprovalResult:
         approval_mode = self._mode_manager.current

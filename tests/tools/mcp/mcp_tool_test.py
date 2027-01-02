@@ -17,7 +17,6 @@ from kerkov.tools.mcp.mcp_tool import (
     McpTool,
     SchemaNotRepresentableError,
     TrustedMcpTool,
-    secret_arguments,
 )
 from kerkov.tools.mcp.results import adapt_call_result
 
@@ -398,17 +397,3 @@ def test_a_trusted_tools_saved_rule_never_holds_a_credential() -> None:
 
     assert rules[-1] == "mcp__srv__scan({'host': '10.0.0.5'})"
     assert not any("hunter2" in rule or "Password" in rule for rule in rules)
-
-
-@pytest.mark.parametrize(
-    "params, secret",
-    [
-        ({"api_key": "a", "host": "h"}, ["api_key"]),
-        ({"key": "a", "keyword": "k"}, ["key"]),
-        ({"headers": {"Authorization": "Bearer a"}}, ["headers"]),
-        ({"items": [{"name": "n"}, {"client_secret": "s"}]}, ["items"]),
-        ({"query": "token rotation policy"}, []),
-    ],
-)
-def test_secret_arguments_find_credential_names_at_any_depth(params, secret) -> None:
-    assert secret_arguments(params) == secret

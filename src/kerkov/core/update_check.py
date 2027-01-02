@@ -47,6 +47,13 @@ def manual_upgrade_instructions(latest: str | None) -> str:
         return UNREADABLE_METADATA
     if source == "uv-git":
         return "Run uv tool upgrade kerkov with your original tool and bin directories."
+    if source == "uv-index":
+        return (
+            "Repeat your original uv install command with the same options and "
+            "directories, adding --upgrade and removing any version limit."
+        )
+    if source == "pipx":
+        return "Run pipx upgrade kerkov."
     if latest is None:
         return "Repeat your original installation command."
     if source == "uv":
@@ -55,9 +62,10 @@ def manual_upgrade_instructions(latest: str | None) -> str:
             "and directories, replacing the wheel URL with " + wheel_url(latest)
         )
     web = web_dependencies_available()
-    if source == "pip":
+    if source in ("pip", "pip-index"):
         package = "kerkov[web]" if web else "kerkov"
-        return f'Run python -m pip install --upgrade "{package} @ {wheel_url(latest)}"'
+        target = f" @ {wheel_url(latest)}" if source == "pip" else ""
+        return f'Run python -m pip install --upgrade "{package}{target}"'
     if sys.platform == "win32":
         command = f"irm {_INSTALL_URL}.ps1"
         return (

@@ -3,14 +3,21 @@
 import asyncio
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from lxml import etree
 
-from kerkov.core.compliance.openscap_runtime import _collect, scan_openscap
+from kerkov.core.compliance.openscap_runtime import (
+    _collect,
+    _watch_for_stalls,
+    active_scap_preset,
+    scan_openscap,
+)
 from kerkov.core.compliance.review import build_report, export_report, review_control
+from kerkov.core.compliance.scap_catalog import pinned_presets, scap_preset
 from kerkov.core.compliance.workflows import WorkflowRequest, new_record
 from kerkov.tools.base_tool import ToolResult
 from kerkov.tools.compliance_scan_tool import ComplianceScanParams
@@ -36,6 +43,84 @@ def _create_mock_params():
             },
         }
     )
+
+
+def test_only_pinned_debian_and_ubuntu_scans_with_time_to_retry_are_watched():
+    params = _create_mock_params()
+    for preset in pinned_presets():
+        settings = params.openscap.model_copy(update=preset.settings())
+        assert _watch_for_stalls(settings, 600) is (
+            preset.os_id in {"debian", "ubuntu"}
+        )
+        assert not _watch_for_stalls(settings, 179)
+        for field, value in (
+            ("distribution", "Other"),
+            ("version", "1.2"),
+            ("profile_id", "xccdf_example_profile_custom"),
+            ("sha256", "0" * 64),
+        ):
+            assert not _watch_for_stalls(
+                settings.model_copy(update={field: value}), 600
+            )
+
+
+def test_resolved_retry_eligibility_is_scoped_to_the_current_workflow():
+    preset = scap_preset("cis-level2-server-debian12-ssg-latest")
+    first, second = (replace(preset, sha256=c * 64) for c in "ab")
+
+    async def observe(current, other):
+        settings = _create_mock_params().openscap
+        own = settings.model_copy(update=current.settings())
+        theirs = settings.model_copy(update=other.settings())
+        assert not _watch_for_stalls(own, 600)
+        token = active_scap_preset.set(current)
+        try:
+            await asyncio.sleep(0)
+            assert _watch_for_stalls(own, 600)
+            assert not _watch_for_stalls(own, 179)
+            assert not _watch_for_stalls(theirs, 600)
+        finally:
+            active_scap_preset.reset(token)
+        assert not _watch_for_stalls(own, 600)
+
+    async def run():
+        await asyncio.gather(observe(first, second), observe(second, first))
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("outcome", ["fail", "pass", "notselected", "notapplicable"])
+def test_automatic_hint_uses_full_catalog_failures_before_truncation(tmp_path, outcome):
+    preset = next(p for p in pinned_presets() if p.os_id == "rhel" and p.major == 10)
+    params = _create_mock_params()
+    settings = params.openscap.model_copy(update=preset.settings())
+    params = params.model_copy(update={"openscap": settings, "max_controls": 1})
+    manifest = {
+        "inventory_alias": "selected_asset",
+        "inventory_address": params.host,
+        "distribution": "RedHat",
+        "distribution_version": "10.3",
+        "content_sha256": preset.sha256,
+        "profile_id": preset.profile_id,
+        "scanner_exit_code": 2,
+    }
+    controls = [
+        {"control_id": "manual", "xccdf_result": "fail"},
+        {
+            "control_id": "xccdf_org.ssgproject.content_rule_package_aide_installed",
+            "xccdf_result": outcome,
+        },
+    ]
+    module = "kerkov.core.compliance.openscap_runtime"
+    with (
+        patch(f"{module}.read_document", return_value=manifest),
+        patch(f"{module}.import_report", return_value={}),
+        patch(
+            f"{module}.assessment_controls", return_value=({"controls": controls}, {})
+        ),
+    ):
+        report = _collect(tmp_path, params, settings, tmp_path)
+    assert report["has_automatic_candidates"] is (outcome == "fail")
 
 
 def test_disabled_runtime_never_prepares_or_executes(tmp_path):

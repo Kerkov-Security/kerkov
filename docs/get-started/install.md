@@ -6,7 +6,7 @@ have extra prerequisites, all optional:
 - **Docker** with a running daemon — only for the managed OWASP ZAP and managed
   SearXNG integrations, and for running Kerkov itself in containers.
 - **Syft / Grype** on `PATH` — for `sbom_generate` and `vulnerability_scan`.
-- **Chromium** — for the `browser` tool (`uv run python -m playwright install chromium`).
+- **[Chromium](#chromium)** — for the `browser` tool.
 
 You can choose an interface and configure a provider interactively without a
 `.env` file.
@@ -30,9 +30,31 @@ for other package managers. Do not downgrade cryptography or cbor2 to restore
 wheel-only installation: the older Intel wheels, and the `autobahn` releases
 that an older cbor2 would hold back, have known security vulnerabilities.
 
+## Install from PyPI
+
+Install the latest release as an isolated uv tool:
+
+```bash
+uv tool install --python 3.13 kerkov
+kerkov
+```
+
+Use `"kerkov[web]"` to include the [web console](#the-web-console-optional). uv
+downloads Python 3.13 if it is missing. If your shell cannot find `kerkov`, run
+`uv tool update-shell` and open a new terminal.
+
+[pipx](https://pipx.pypa.io/) works too: `pipx install kerkov`. Avoid a plain
+`pip install` outside a virtual environment, because Kerkov's dependencies can
+conflict with other packages.
+
+Run [`kerkov update`](../reference/cli.md#kerkov-update) to upgrade a uv
+install, or `pipx upgrade kerkov` for pipx. Uninstall with
+`uv tool uninstall kerkov` or `pipx uninstall kerkov`. Your `~/.kerkov/` data is
+left intact.
+
 ## From source
 
-The reliable path today, and what contributors use:
+Use a checkout to contribute or to run unreleased changes:
 
 ```bash
 git clone https://github.com/Kerkov-Security/kerkov.git
@@ -86,7 +108,7 @@ Common variations:
 
 ```bash
 # Pin a release
-curl -fsSL .../install.sh | VERSION=0.2.0 bash
+curl -fsSL .../install.sh | VERSION=0.3.0 bash
 # Include the web console and download Chromium
 curl -fsSL .../install.sh | bash -s -- --web --chromium
 # Unattended: no Chromium, no shell-profile edits
@@ -122,7 +144,7 @@ Options are environment variables, plus flags passed through a script block:
 
 ```powershell
 # Pin a release
-$env:VERSION = '0.2.0'; irm .../install.ps1 | iex
+$env:VERSION = '0.3.0'; irm .../install.ps1 | iex
 # Include the web console and download Chromium
 & ([scriptblock]::Create((irm .../install.ps1))) --web --chromium
 # From a downloaded copy
@@ -134,7 +156,7 @@ needs a POSIX TTY; at the chat prompt it works everywhere.
 
 ## Manual install
 
-Download the universal wheel from
+To install a specific release file with pip, download the universal wheel from
 [GitHub Releases](https://github.com/Kerkov-Security/kerkov/releases) and, with
 a compatible Python (3.11.5–3.14) in an activated virtual environment:
 
@@ -143,8 +165,6 @@ python -m pip install /path/to/kerkov-<version>-py3-none-any.whl
 kerkov --version
 kerkov
 ```
-
-PyPI publication is not configured.
 
 ## Docker Compose
 
@@ -163,8 +183,8 @@ The ZAP API stays internal to the Compose network.
 
 ## The web console (optional)
 
-The web console needs the `web` extra — pass `--web` to the installer, or run
-`uv sync --locked --extra web` in a checkout:
+The web console needs the `web` extra. Install `"kerkov[web]"` from PyPI, pass
+`--web` to the installer, or run `uv sync --locked --extra web` in a checkout:
 
 ```bash
 kerkov --interface web   # starts the server and opens a browser
@@ -173,6 +193,27 @@ kerkov-web runserver     # or start it directly on http://127.0.0.1:8764
 
 See the [web console guide](../guides/web-console.md) for what it does and does
 not support.
+
+## Chromium
+
+The `browser` tool needs Chromium. Install it with the same Playwright version
+Kerkov uses. For a uv tool install on Linux or macOS:
+
+```bash
+"$(uv tool dir)/kerkov/bin/python" -m playwright install chromium
+```
+
+On Windows, in PowerShell:
+
+```powershell
+& "$(uv tool dir)\kerkov\Scripts\python.exe" -m playwright install chromium
+```
+
+From a checkout:
+
+```bash
+uv run python -m playwright install chromium
+```
 
 ## OpenGrep (optional, for `sast_scan`)
 
